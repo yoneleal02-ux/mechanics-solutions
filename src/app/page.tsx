@@ -1856,7 +1856,6 @@ function MechanicsSolutionsDashboard() {
           {/* CLIENT PORTAL (Y PANEL EXCLUSIVO DEL CLIENTE) */}
           {effectiveTab === "clientPortal" && (
             <section className="space-y-6 animate-fade-in">
-              {/* FORMULARIO DIRECTO PARA QUE EL CLIENTE AÑADA CAMIÓN Y LUGAR */}
               {isClient && (
                 <div className="bg-white rounded-2xl border-2 border-blue-200 p-6 shadow-sm">
                   <div className="flex items-center gap-3 mb-4">
@@ -1944,7 +1943,6 @@ function MechanicsSolutionsDashboard() {
                 </div>
               )}
 
-              {/* Solicitudes enviadas por los clientes */}
               {(isClient
                 ? data.serviceRequests.filter(
                     (r) => r.clientId === data.currentUser?._id
@@ -2037,7 +2035,6 @@ function MechanicsSolutionsDashboard() {
                 </div>
               )}
 
-              {/* Órdenes y Fichas Técnicas con Fotos Antes/Después */}
               {(isClient
                 ? data.clients.filter((c) => c._id === data.currentUser?._id)
                 : data.clients
@@ -2183,7 +2180,6 @@ function MechanicsSolutionsDashboard() {
                 );
               })}
 
-              {/* Facturas de este cliente */}
               {isClient &&
                 data.invoices.filter(
                   (inv) => inv.clientId === data.currentUser?._id
@@ -2226,7 +2222,7 @@ function MechanicsSolutionsDashboard() {
             </section>
           )}
 
-          {/* ADMIN: CLIENTES (CREAR ACCESOS DE COMPAÑÍAS CLIENTES) */}
+          {/* ADMIN: CLIENTES */}
           {effectiveTab === "adminClients" && !isClient && (
             <section className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm space-y-6">
               <div className="flex flex-wrap justify-between items-center gap-4">
@@ -2235,9 +2231,9 @@ function MechanicsSolutionsDashboard() {
                     Compañías Clientes y Accesos al Portal
                   </h3>
                   <p className="text-xs text-slate-500 mt-1">
-                    Registra las 7 compañías contratistas de una vez o da de alta
-                    clientes individuales con su usuario y contraseña desde la
-                    pestaña de Mecánicos y Roles.
+                    Precarga las 7 compañías contratistas de una vez o da de alta
+                    clientes individuales con su usuario y contraseña desde
+                    Mecánicos y Roles.
                   </p>
                 </div>
 
@@ -2405,7 +2401,6 @@ function MechanicsSolutionsDashboard() {
                 </div>
               )}
 
-              {/* Crear usuario real con Usuario + Contraseña + Rol */}
               {isAdmin && (
                 <form
                   onSubmit={handleCreateCredentialAccess}
@@ -2476,7 +2471,6 @@ function MechanicsSolutionsDashboard() {
                 </form>
               )}
 
-              {/* Registrar perfil rápido en Convex */}
               {isAdmin && (
                 <form
                   onSubmit={async (e) => {
@@ -2642,7 +2636,6 @@ function MechanicsSolutionsDashboard() {
                 </div>
               </div>
 
-              {/* Generador de Factura por Compañía */}
               {isAdmin && (
                 <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm space-y-4">
                   <div>
@@ -2716,7 +2709,6 @@ function MechanicsSolutionsDashboard() {
                 </div>
               )}
 
-              {/* Listado de Facturas Guardadas por Compañía */}
               <div className="space-y-4">
                 {data.invoices.map((inv) => (
                   <div
@@ -3209,7 +3201,7 @@ function MechanicsSolutionsDashboard() {
             <div className="grid grid-cols-1 md:grid-cols-3 gap-3 bg-slate-50 p-4 rounded-xl border border-slate-200">
               <div>
                 <label className="text-xs font-bold text-slate-800 block mb-1.5">
-1. Foto del Camión
+                  1. Foto del Camión
                 </label>
                 <input
                   type="file"
@@ -3223,7 +3215,7 @@ function MechanicsSolutionsDashboard() {
 
               <div>
                 <label className="text-xs font-bold text-red-600 block mb-1.5">
-2. Foto Pieza Dañada (Antes)
+                  2. Foto Pieza Dañada (Antes)
                 </label>
                 <input
                   type="file"
@@ -3237,7 +3229,7 @@ function MechanicsSolutionsDashboard() {
 
               <div>
                 <label className="text-xs font-bold text-emerald-600 block mb-1.5">
-3. Foto Pieza Nueva (Después)
+                  3. Foto Pieza Nueva (Después)
                 </label>
                 <input
                   type="file"
