@@ -77,6 +77,18 @@ type TabType =
   | "adminReports"
   | "adminSettings";
 
+const FLEET_USERNAMES: Record<string, string> = {
+  purplerunn: "Purple Runn",
+  alpimex: "Alpimex",
+  ptlogistics: "PT Logistcs",
+  hiddenarrow: "Hidden Arrow",
+  dksttrucks: "Dskt Trucks",
+  summet: "Summet Delivery",
+  northwest: "NORTH WEST",
+};
+
+const normalizeId = (value?: string | null) => (value ?? "").trim().toLowerCase();
+
 const money = (value: number) =>
   new Intl.NumberFormat("en-US", {
     style: "currency",
@@ -255,16 +267,17 @@ function MechanicsSolutionsDashboard() {
     setCreatingCredential(true);
     setAdminStatusMsg(null);
     try {
+      const cleanUser = normalizeId(credUsername);
       const res = await fetch("/api/admin/create-user", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           name: credName,
-          username: credUsername,
+          username: cleanUser,
           password: credPassword,
-          email: credEmail,
+          email: credEmail.trim() || `${cleanUser}@portal.local`,
           role: credRole,
-          companyName: credCompany,
+          companyName: credCompany.trim() || FLEET_USERNAMES[cleanUser] || credName,
         }),
       });
       const result = await res.json();
@@ -569,9 +582,24 @@ function MechanicsSolutionsDashboard() {
     );
   }
 
-  const isClient = data.currentUser.role === "client";
-  const isAdmin = data.currentUser.role === "admin";
+  const clerkUsername = normalizeId(clerkUser?.username);
+  const clerkEmailPrefix = normalizeId(
+    clerkUser?.primaryEmailAddress?.emailAddress?.split("@")[0]
+  );
+  const isKnownFleetUsername = Boolean(
+    (clerkUsername && FLEET_USERNAMES[clerkUsername]) ||
+      (clerkEmailPrefix && FLEET_USERNAMES[clerkEmailPrefix])
+  );
+
+  const isClient = data.currentUser.role === "client" || isKnownFleetUsername;
+  const isAdmin = !isClient && data.currentUser.role === "admin";
   const effectiveTab: TabType = isClient ? "clientPortal" : activeTab;
+
+  const activeFleetName =
+    data.currentUser.companyName ||
+    (clerkUsername ? FLEET_USERNAMES[clerkUsername] : undefined) ||
+    (clerkEmailPrefix ? FLEET_USERNAMES[clerkEmailPrefix] : undefined) ||
+    data.currentUser.name;
 
   const activeOrders = data.workOrders.filter(
     (order) => order.status !== "Listo"
@@ -609,7 +637,7 @@ function MechanicsSolutionsDashboard() {
     ? [
         {
           id: "clientPortal" as const,
-          label: "Mi Panel de Flota",
+          label: "Nueva Orden / Mi Flota",
           icon: UserCheck,
         },
       ]
@@ -646,9 +674,7 @@ function MechanicsSolutionsDashboard() {
     orders: "Órdenes de trabajo",
     bays: "Bahías y patio",
     inventory: "Inventario de repuestos",
-    clientPortal: isClient
-      ? `Bienvenido, ${data.currentUser.companyName || data.currentUser.name}`
-      : "Portal del cliente",
+    clientPortal: isClient ? `Bienvenido, ${activeFleetName}` : "Portal del cliente",
     adminClients: "Compañías y Clientes",
     adminMechanics: "Equipo, usuarios y roles",
     adminReports: "Facturación y Reportes",
@@ -842,11 +868,11 @@ function MechanicsSolutionsDashboard() {
               <UserButton />
               <div className="hidden sm:block">
                 <p className="text-sm font-bold text-slate-900">
-                  {data.currentUser.name}
+                  {clerkUser?.username || data.currentUser.name}
                 </p>
                 <p className="text-[11px] text-slate-500">
                   {isClient
-                    ? data.currentUser.companyName || "Cliente"
+                    ? activeFleetName
                     : isAdmin
                     ? "Administrador"
                     : "Mecánico"}
@@ -1853,10 +1879,10 @@ function MechanicsSolutionsDashboard() {
             </section>
           )}
 
-          {/* CLIENT PORTAL (Y PANEL EXCLUSIVO DEL CLIENTE) */}
+          {/* CLIENT PORTAL (Y PANEL EXCLUSIVO DEL CLIENTE: SOLO NUEVA ORDEN) */}
           {effectiveTab === "clientPortal" && (
             <section className="space-y-6 animate-fade-in">
-              {isClient && (
+              {isClient ? (
                 <div className="bg-white rounded-2xl border-2 border-blue-200 p-6 shadow-sm">
                   <div className="flex items-center gap-3 mb-4">
                     <div className="w-11 h-11 rounded-xl bg-blue-600 text-white flex items-center justify-center">
@@ -1864,11 +1890,11 @@ function MechanicsSolutionsDashboard() {
                     </div>
                     <div>
                       <h3 className="font-black text-lg text-slate-900">
-                        Reportar Camión para Servicio
+                        Nueva Orden de Servicio — {activeFleetName}
                       </h3>
                       <p className="text-xs text-slate-500">
-                        Ingresa el número de unidad y dónde se encuentra para
-                        asignarte un mecánico.
+                        Ingresa el número de camión y dónde se encuentra para
+                        enviarlo al taller.
                       </p>
                     </div>
                   </div>
@@ -1924,301 +1950,250 @@ function MechanicsSolutionsDashboard() {
                         <Send className="w-4 h-4" />
                         {sendingClientReq
                           ? "Enviando al taller..."
-                          : "Enviar Camión al Taller"}
+                          : "Nueva Orden"}
                       </button>
                     </div>
                   </form>
                 </div>
-              )}
-
-              {!isClient && (
-                <div className="rounded-2xl bg-gradient-to-r from-[#061a3b] to-blue-700 p-7 text-white">
-                  <UserCheck className="w-10 h-10 text-blue-300 mb-4" />
-                  <h3 className="text-2xl font-black">Portal de clientes</h3>
-                  <p className="text-blue-100 text-sm mt-2 max-w-xl">
-                    Recibe las unidades reportadas por tus clientes, asígnales un
-                    mecánico y publica sus fichas técnicas con fotos antes y
-                    después.
-                  </p>
-                </div>
-              )}
-
-              {(isClient
-                ? data.serviceRequests.filter(
-                    (r) => r.clientId === data.currentUser?._id
-                  )
-                : data.serviceRequests
-              ).length > 0 && (
-                <div className="bg-white rounded-2xl border border-slate-200 p-5">
-                  <h4 className="font-black text-base mb-3">
-                    {isClient
-                      ? "Mis camiones enviados al taller"
-                      : "Unidades reportadas por clientes (Pendientes de asignar)"}
-                  </h4>
-                  <div className="space-y-3">
-                    {(isClient
-                      ? data.serviceRequests.filter(
-                          (r) => r.clientId === data.currentUser?._id
-                        )
-                      : data.serviceRequests
-                    ).map((req) => (
-                      <div
-                        key={req._id}
-                        className="border border-slate-100 rounded-xl p-4 flex flex-wrap justify-between items-center gap-3"
-                      >
-                        <div>
-                          <p className="font-black text-blue-700 text-sm">
-                            {req.requestCode} · Camión {req.truckNumber}
-                            {!isClient && req.client
-                              ? ` (${
-                                  req.client.companyName || req.client.name
-                                })`
-                              : ""}
-                          </p>
-                          <p className="text-xs text-slate-600 mt-0.5">
-                            <strong>Lugar:</strong> {req.location} ·{" "}
-                            <strong>Detalle:</strong> {req.faultDescription}
-                          </p>
-                        </div>
-
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span
-                            className={`rounded-full px-3 py-1 text-xs font-bold ${statusBadge(
-                              req.status
-                            )}`}
-                          >
-                            {req.status}
-                          </span>
-
-                          {!isClient && req.status === "Solicitud Nueva" && (
-                            <>
-                              <select
-                                value={selectedMechForReq[req._id] || ""}
-                                onChange={(e) =>
-                                  setSelectedMechForReq((prev) => ({
-                                    ...prev,
-                                    [req._id]: e.target.value,
-                                  }))
-                                }
-                                className="bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs font-semibold"
-                              >
-                                <option value="">Asignar mecánico...</option>
-                                {data.mechanics.map((m) => (
-                                  <option key={m._id} value={m._id}>
-                                    {m.name}
-                                  </option>
-                                ))}
-                              </select>
-                              <button
-                                onClick={() =>
-                                  convertRequest({
-                                    requestId: req._id,
-                                    assignedMechanicId: selectedMechForReq[
-                                      req._id
-                                    ]
-                                      ? (selectedMechForReq[
-                                          req._id
-                                        ] as Id<"users">)
-                                      : undefined,
-                                  })
-                                }
-                                className="bg-blue-600 hover:bg-blue-700 text-white rounded-lg px-3.5 py-1.5 text-xs font-bold"
-                              >
-                                Crear Orden y Ficha
-                              </button>
-                            </>
-                          )}
-                        </div>
-                      </div>
-                    ))}
+              ) : (
+                <>
+                  <div className="rounded-2xl bg-gradient-to-r from-[#061a3b] to-blue-700 p-7 text-white">
+                    <UserCheck className="w-10 h-10 text-blue-300 mb-4" />
+                    <h3 className="text-2xl font-black">Portal de clientes</h3>
+                    <p className="text-blue-100 text-sm mt-2 max-w-xl">
+                      Recibe las unidades reportadas por tus clientes, asígnales
+                      un mecánico y publica sus fichas técnicas con fotos antes y
+                      después.
+                    </p>
                   </div>
-                </div>
-              )}
 
-              {(isClient
-                ? data.clients.filter((c) => c._id === data.currentUser?._id)
-                : data.clients
-              ).map((client) => {
-                const clientOrders = data.workOrders.filter(
-                  (order) => order.clientId === client._id
-                );
-
-                return (
-                  <div
-                    key={client._id}
-                    className="bg-white rounded-2xl border border-slate-200 p-5 space-y-4"
-                  >
-                    <div className="flex items-center gap-3">
-                      <div className="w-12 h-12 bg-blue-100 text-blue-700 rounded-xl flex items-center justify-center">
-                        <Users className="w-6 h-6" />
-                      </div>
-                      <div>
-                        <h4 className="font-black">
-                          {client.companyName || client.name}
-                        </h4>
-                        <p className="text-xs text-slate-500">{client.email}</p>
-                      </div>
-                    </div>
-
-                    <div className="space-y-4">
-                      {clientOrders.map((order) => (
-                        <div
-                          key={order._id}
-                          className="border border-slate-200 rounded-xl p-4 space-y-3"
-                        >
-                          <div className="flex flex-wrap justify-between items-center gap-2">
-                            <p className="font-black text-blue-700">
-                              {order.orderCode}
-                            </p>
-                            <span
-                              className={`rounded-full px-3 py-1 text-xs font-bold ${statusBadge(
-                                order.status
-                              )}`}
-                            >
-                              {order.status}
-                            </span>
-                          </div>
-
-                          <div className="flex items-center gap-3">
-                            <img
-                              src={getTruckImage(order.truck)}
-                              alt={order.truck?.makeModel || "Camión"}
-                              className="w-16 h-16 rounded-xl object-cover border border-slate-200"
-                            />
+                  {data.serviceRequests.length > 0 && (
+                    <div className="bg-white rounded-2xl border border-slate-200 p-5">
+                      <h4 className="font-black text-base mb-3">
+                        Unidades reportadas por clientes (Pendientes de asignar)
+                      </h4>
+                      <div className="space-y-3">
+                        {data.serviceRequests.map((req) => (
+                          <div
+                            key={req._id}
+                            className="border border-slate-100 rounded-xl p-4 flex flex-wrap justify-between items-center gap-3"
+                          >
                             <div>
-                              <p className="font-bold text-sm">
-                                {order.truck?.unitNumber} —{" "}
-                                {order.truck?.makeModel}
-                              </p>
-                              <p className="text-xs text-slate-500">
-                                {order.truck?.year
-                                  ? `Año ${order.truck.year} · `
-                                  : ""}
-                                {order.truck?.engine || ""}{" "}
-                                {order.truck?.mileage
-                                  ? `· ${order.truck.mileage}`
+                              <p className="font-black text-blue-700 text-sm">
+                                {req.requestCode} · Camión {req.truckNumber}
+                                {req.client
+                                  ? ` (${
+                                      req.client.companyName || req.client.name
+                                    })`
                                   : ""}
                               </p>
                               <p className="text-xs text-slate-600 mt-0.5">
-                                {order.faultDescription}
+                                <strong>Lugar:</strong> {req.location} ·{" "}
+                                <strong>Detalle:</strong> {req.faultDescription}
                               </p>
                             </div>
-                          </div>
 
-                          <div className="flex flex-wrap gap-4 text-xs pt-1">
-                            <span className="font-black text-slate-900">
-                              Total servicio: {money(order.totalCost)}
-                            </span>
-                            {order.technicalReport?.mechanicName && (
-                              <span className="text-blue-700 font-bold">
-                                Mecánico: {order.technicalReport.mechanicName}
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span
+                                className={`rounded-full px-3 py-1 text-xs font-bold ${statusBadge(
+                                  req.status
+                                )}`}
+                              >
+                                {req.status}
                               </span>
-                            )}
-                          </div>
 
-                          {order.technicalReport?.publishedToClient && (
-                            <div className="bg-blue-50/70 border border-blue-100 rounded-xl p-4 text-xs text-slate-800 space-y-3">
-                              <div>
-                                <p className="font-bold text-blue-900 mb-1">
-                                  Diagnóstico del mecánico (
-                                  {order.technicalReport.mechanicName}):
+                              {req.status === "Solicitud Nueva" && (
+                                <>
+                                  <select
+                                    value={selectedMechForReq[req._id] || ""}
+                                    onChange={(e) =>
+                                      setSelectedMechForReq((prev) => ({
+                                        ...prev,
+                                        [req._id]: e.target.value,
+                                      }))
+                                    }
+                                    className="bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs font-semibold"
+                                  >
+                                    <option value="">Asignar mecánico...</option>
+                                    {data.mechanics.map((m) => (
+                                      <option key={m._id} value={m._id}>
+                                        {m.name}
+                                      </option>
+                                    ))}
+                                  </select>
+                                  <button
+                                    onClick={() =>
+                                      convertRequest({
+                                        requestId: req._id,
+                                        assignedMechanicId: selectedMechForReq[
+                                          req._id
+                                        ]
+                                          ? (selectedMechForReq[
+                                              req._id
+                                            ] as Id<"users">)
+                                          : undefined,
+                                      })
+                                    }
+                                    className="bg-blue-600 hover:bg-blue-700 text-white rounded-lg px-3.5 py-1.5 text-xs font-bold"
+                                  >
+                                    Crear Orden y Ficha
+                                  </button>
+                                </>
+                              )}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {data.clients.map((client) => {
+                    const clientOrders = data.workOrders.filter(
+                      (order) => order.clientId === client._id
+                    );
+
+                    return (
+                      <div
+                        key={client._id}
+                        className="bg-white rounded-2xl border border-slate-200 p-5 space-y-4"
+                      >
+                        <div className="flex items-center gap-3">
+                          <div className="w-12 h-12 bg-blue-100 text-blue-700 rounded-xl flex items-center justify-center">
+                            <Users className="w-6 h-6" />
+                          </div>
+                          <div>
+                            <h4 className="font-black">
+                              {client.companyName || client.name}
+                            </h4>
+                            <p className="text-xs text-slate-500">
+                              {client.email}
+                            </p>
+                          </div>
+                        </div>
+
+                        <div className="space-y-4">
+                          {clientOrders.map((order) => (
+                            <div
+                              key={order._id}
+                              className="border border-slate-200 rounded-xl p-4 space-y-3"
+                            >
+                              <div className="flex flex-wrap justify-between items-center gap-2">
+                                <p className="font-black text-blue-700">
+                                  {order.orderCode}
                                 </p>
-                                <p>{order.technicalReport.rootCause}</p>
+                                <span
+                                  className={`rounded-full px-3 py-1 text-xs font-bold ${statusBadge(
+                                    order.status
+                                  )}`}
+                                >
+                                  {order.status}
+                                </span>
                               </div>
 
-                              {order.technicalReport.recommendedParts && (
-                                <p>
-                                  <strong>Piezas colocadas / trabajo:</strong>{" "}
-                                  {order.technicalReport.recommendedParts}
-                                </p>
-                              )}
+                              <div className="flex items-center gap-3">
+                                <img
+                                  src={getTruckImage(order.truck)}
+                                  alt={order.truck?.makeModel || "Camión"}
+                                  className="w-16 h-16 rounded-xl object-cover border border-slate-200"
+                                />
+                                <div>
+                                  <p className="font-bold text-sm">
+                                    {order.truck?.unitNumber} —{" "}
+                                    {order.truck?.makeModel}
+                                  </p>
+                                  <p className="text-xs text-slate-500">
+                                    {order.truck?.year
+                                      ? `Año ${order.truck.year} · `
+                                      : ""}
+                                    {order.truck?.engine || ""}{" "}
+                                    {order.truck?.mileage
+                                      ? `· ${order.truck.mileage}`
+                                      : ""}
+                                  </p>
+                                  <p className="text-xs text-slate-600 mt-0.5">
+                                    {order.faultDescription}
+                                  </p>
+                                </div>
+                              </div>
 
-                              {(order.damagedPartUrl ||
-                                order.newPartUrl ||
-                                order.evidencePhotoUrl) && (
-                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2">
-                                  {order.damagedPartUrl && (
-                                    <div className="bg-white p-2 rounded-lg border border-red-200">
-                                      <p className="text-[11px] font-bold text-red-600 mb-1">
-                                        Pieza dañada (Antes)
-                                      </p>
-                                      <img
-                                        src={order.damagedPartUrl}
-                                        alt="Pieza dañada"
-                                        className="w-full h-44 object-cover rounded"
-                                      />
-                                    </div>
+                              <div className="flex flex-wrap gap-4 text-xs pt-1">
+                                <span className="font-black text-slate-900">
+                                  Total servicio: {money(order.totalCost)}
+                                </span>
+                                {order.technicalReport?.mechanicName && (
+                                  <span className="text-blue-700 font-bold">
+                                    Mecánico: {order.technicalReport.mechanicName}
+                                  </span>
+                                )}
+                              </div>
+
+                              {order.technicalReport?.publishedToClient && (
+                                <div className="bg-blue-50/70 border border-blue-100 rounded-xl p-4 text-xs text-slate-800 space-y-3">
+                                  <div>
+                                    <p className="font-bold text-blue-900 mb-1">
+                                      Diagnóstico del mecánico (
+                                      {order.technicalReport.mechanicName}):
+                                    </p>
+                                    <p>{order.technicalReport.rootCause}</p>
+                                  </div>
+
+                                  {order.technicalReport.recommendedParts && (
+                                    <p>
+                                      <strong>
+                                        Piezas colocadas / trabajo:
+                                      </strong>{" "}
+                                      {order.technicalReport.recommendedParts}
+                                    </p>
                                   )}
 
-                                  {order.newPartUrl && (
-                                    <div className="bg-white p-2 rounded-lg border border-emerald-200">
-                                      <p className="text-[11px] font-bold text-emerald-600 mb-1">
-                                        Pieza nueva colocada (Después)
-                                      </p>
-                                      <img
-                                        src={order.newPartUrl}
-                                        alt="Pieza nueva colocada"
-                                        className="w-full h-44 object-cover rounded"
-                                      />
+                                  {(order.damagedPartUrl ||
+                                    order.newPartUrl ||
+                                    order.evidencePhotoUrl) && (
+                                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2">
+                                      {order.damagedPartUrl && (
+                                        <div className="bg-white p-2 rounded-lg border border-red-200">
+                                          <p className="text-[11px] font-bold text-red-600 mb-1">
+                                            Pieza dañada (Antes)
+                                          </p>
+                                          <img
+                                            src={order.damagedPartUrl}
+                                            alt="Pieza dañada"
+                                            className="w-full h-44 object-cover rounded"
+                                          />
+                                        </div>
+                                      )}
+
+                                      {order.newPartUrl && (
+                                        <div className="bg-white p-2 rounded-lg border border-emerald-200">
+                                          <p className="text-[11px] font-bold text-emerald-600 mb-1">
+                                            Pieza nueva colocada (Después)
+                                          </p>
+                                          <img
+                                            src={order.newPartUrl}
+                                            alt="Pieza nueva colocada"
+                                            className="w-full h-44 object-cover rounded"
+                                          />
+                                        </div>
+                                      )}
                                     </div>
                                   )}
                                 </div>
                               )}
                             </div>
+                          ))}
+
+                          {clientOrders.length === 0 && (
+                            <p className="text-sm text-slate-400">
+                              Aún no hay órdenes de trabajo en curso para esta
+                              cuenta.
+                            </p>
                           )}
                         </div>
-                      ))}
-
-                      {clientOrders.length === 0 && (
-                        <p className="text-sm text-slate-400">
-                          Aún no hay órdenes de trabajo en curso para esta
-                          cuenta.
-                        </p>
-                      )}
-                    </div>
-                  </div>
-                );
-              })}
-
-              {isClient &&
-                data.invoices.filter(
-                  (inv) => inv.clientId === data.currentUser?._id
-                ).length > 0 && (
-                  <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-3">
-                    <h4 className="font-black text-base">Mis Facturas</h4>
-                    {data.invoices
-                      .filter((inv) => inv.clientId === data.currentUser?._id)
-                      .map((inv) => (
-                        <div
-                          key={inv._id}
-                          className="border border-slate-200 rounded-xl p-4 flex flex-wrap justify-between items-center gap-3"
-                        >
-                          <div>
-                            <p className="font-black text-blue-700">
-                              {inv.invoiceNumber} · {inv.createdAt}
-                            </p>
-                            <p className="text-xs text-slate-500">
-                              {inv.itemsSummary.length} unidades incluidas
-                            </p>
-                          </div>
-                          <div className="flex items-center gap-3">
-                            <span className="font-black text-base">
-                              {money(inv.totalAmount)}
-                            </span>
-                            <span
-                              className={`px-3 py-1 rounded-full text-xs font-bold ${
-                                inv.status === "Pagada"
-                                  ? "bg-emerald-100 text-emerald-700"
-                                  : "bg-amber-100 text-amber-700"
-                              }`}
-                            >
-                              {inv.status}
-                            </span>
-                          </div>
-                        </div>
-                      ))}
-                  </div>
-                )}
+                      </div>
+                    );
+                  })}
+                </>
+              )}
             </section>
           )}
 
@@ -2285,10 +2260,10 @@ function MechanicsSolutionsDashboard() {
                   />
                   <input
                     required
-                    type="email"
+                    type="text"
                     value={newMemberEmail}
                     onChange={(e) => setNewMemberEmail(e.target.value)}
-                    placeholder="Correo de acceso (Usuario)"
+                    placeholder="Usuario o correo de acceso (Ej. northwest)"
                     className="bg-white border border-slate-200 rounded-lg px-3 py-2.5 text-xs"
                   />
                   <button
@@ -2306,7 +2281,7 @@ function MechanicsSolutionsDashboard() {
                     <tr>
                       <th className="p-4">Compañía</th>
                       <th className="p-4">Contacto</th>
-                      <th className="p-4">Correo (Usuario)</th>
+                      <th className="p-4">Usuario / Acceso</th>
                       <th className="p-4">Unidades</th>
                       <th className="p-4">Órdenes</th>
                     </tr>
@@ -2414,14 +2389,14 @@ function MechanicsSolutionsDashboard() {
                       required
                       value={credName}
                       onChange={(e) => setCredName(e.target.value)}
-                      placeholder="Nombre o Compañía (Ej. North West)"
+                      placeholder="Nombre o Compañía (Ej. NORTH WEST)"
                       className="bg-white border border-slate-200 rounded-lg px-3 py-2.5 text-xs"
                     />
                     <input
                       required
                       value={credUsername}
                       onChange={(e) => setCredUsername(e.target.value)}
-                      placeholder="Usuario (Ej. northwest o jorjand)"
+                      placeholder="Usuario (Ej. northwest o jorjandlugo)"
                       className="bg-white border border-slate-200 rounded-lg px-3 py-2.5 text-xs"
                     />
                     <input
@@ -2530,7 +2505,7 @@ function MechanicsSolutionsDashboard() {
                   <thead className="bg-slate-50 text-slate-500 text-xs uppercase">
                     <tr>
                       <th className="p-4">Usuario</th>
-                      <th className="p-4">Correo</th>
+                      <th className="p-4">Correo / Usuario</th>
                       <th className="p-4">Compañía</th>
                       <th className="p-4">Rol Actual</th>
                       {isAdmin && <th className="p-4">Asignar Rol</th>}
@@ -2832,7 +2807,7 @@ function MechanicsSolutionsDashboard() {
                 <div className="flex justify-between items-center p-3.5 rounded-xl bg-slate-50 border border-slate-200">
                   <span className="font-semibold">Autenticación Clerk</span>
                   <span className="text-xs font-bold px-3 py-1 rounded-full bg-emerald-100 text-emerald-700">
-                    Conectado ({data.currentUser.email})
+                    Conectado ({clerkUser?.username || data.currentUser.email})
                   </span>
                 </div>
 
