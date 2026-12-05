@@ -277,7 +277,8 @@ function MechanicsSolutionsDashboard() {
           password: credPassword,
           email: credEmail.trim() || `${cleanUser}@portal.local`,
           role: credRole,
-          companyName: credCompany.trim() || FLEET_USERNAMES[cleanUser] || credName,
+          companyName:
+            credCompany.trim() || FLEET_USERNAMES[cleanUser] || credName,
         }),
       });
       const result = await res.json();
@@ -316,6 +317,7 @@ function MechanicsSolutionsDashboard() {
     setTechMechanic(
       order.technicalReport?.mechanicName ||
         order.mechanics[0]?.name ||
+        data?.currentUser?.name ||
         "Marvin"
     );
     setTechFaultCode(order.faultCode || "");
@@ -374,7 +376,7 @@ function MechanicsSolutionsDashboard() {
         compatibleVehicle: partVehicle,
         stockQty: Number(partStock) || 0,
         minAlert: Number(partMinAlert) || 1,
-        unitPrice: Number(partPrice) || 0,
+        unitPrice: data?.currentUser?.role === "admin" ? Number(partPrice) || 0 : 0,
         photoStorageId,
       });
       setPartSku("");
@@ -415,6 +417,11 @@ function MechanicsSolutionsDashboard() {
         newPartStorageId = await uploadFileToConvex(newPartFile);
       }
 
+      const finalCost =
+        data?.currentUser?.role === "admin"
+          ? Number(techCost) || 0
+          : editingOrder.totalCost;
+
       await saveTechnicalSheet({
         orderId: editingOrder._id,
         truckId: editingOrder.truck._id,
@@ -433,7 +440,7 @@ function MechanicsSolutionsDashboard() {
         scannerNotes: techScannerNotes || undefined,
         damagedPartStorageId,
         newPartStorageId,
-        totalCost: Number(techCost) || 0,
+        totalCost: finalCost,
         status: techStatus,
       });
 
@@ -593,13 +600,34 @@ function MechanicsSolutionsDashboard() {
 
   const isClient = data.currentUser.role === "client" || isKnownFleetUsername;
   const isAdmin = !isClient && data.currentUser.role === "admin";
-  const effectiveTab: TabType = isClient ? "clientPortal" : activeTab;
+  const isMechanic = !isClient && data.currentUser.role === "mechanic";
+
+  // El cliente solo ve su portal; el mecánico solo puede navegar entre Tareas de hoy (orders), Bahías y patio e Inventario
+  const allowedMechanicTabs: TabType[] = ["orders", "bays", "inventory"];
+  const effectiveTab: TabType = isClient
+    ? "clientPortal"
+    : isMechanic
+    ? allowedMechanicTabs.includes(activeTab)
+      ? activeTab
+      : "orders"
+    : activeTab;
 
   const activeFleetName =
     data.currentUser.companyName ||
     (clerkUsername ? FLEET_USERNAMES[clerkUsername] : undefined) ||
     (clerkEmailPrefix ? FLEET_USERNAMES[clerkEmailPrefix] : undefined) ||
     data.currentUser.name;
+
+  // Para el mecánico: tareas de hoy (órdenes activas asignadas a él o pendientes del día)
+  const mechanicTodayOrders = useMemo(() => {
+    const activeToday = filteredOrders.filter((o) => o.status !== "Listo");
+    const assignedToMe = activeToday.filter((o) =>
+      o.mechanics.some((m) => m?._id === data.currentUser?._id)
+    );
+    return assignedToMe.length > 0 ? assignedToMe : activeToday;
+  }, [filteredOrders, data.currentUser?._id]);
+
+  const displayedOrders = isMechanic ? mechanicTodayOrders : filteredOrders;
 
   const activeOrders = data.workOrders.filter(
     (order) => order.status !== "Listo"
@@ -637,8 +665,26 @@ function MechanicsSolutionsDashboard() {
     ? [
         {
           id: "clientPortal" as const,
-          label: "Nueva Orden / Mi Flota",
+          label: "Nueva Orden",
           icon: UserCheck,
+        },
+      ]
+    : isMechanic
+    ? [
+        {
+          id: "orders" as const,
+          label: "Tareas de hoy",
+          icon: ClipboardList,
+        },
+        {
+          id: "bays" as const,
+          label: "Bahías y patio",
+          icon: Truck,
+        },
+        {
+          id: "inventory" as const,
+          label: "Inventario",
+          icon: Package,
         },
       ]
     : [
@@ -671,10 +717,12 @@ function MechanicsSolutionsDashboard() {
 
   const pageTitles: Record<TabType, string> = {
     dashboard: "Panel principal",
-    orders: "Órdenes de trabajo",
+    orders: isMechanic ? "Tareas de hoy" : "Órdenes de trabajo",
     bays: "Bahías y patio",
     inventory: "Inventario de repuestos",
-    clientPortal: isClient ? `Bienvenido, ${activeFleetName}` : "Portal del cliente",
+    clientPortal: isClient
+      ? `Bienvenido, ${activeFleetName}`
+      : "Portal del cliente",
     adminClients: "Compañías y Clientes",
     adminMechanics: "Equipo, usuarios y roles",
     adminReports: "Facturación y Reportes",
@@ -699,7 +747,7 @@ function MechanicsSolutionsDashboard() {
 
         <nav className="flex-1 px-3 py-5 space-y-2 overflow-y-auto">
           <p className="text-[10px] uppercase tracking-widest text-slate-500 font-bold px-3 mb-3">
-            Menú principal
+            {isMechanic ? "Panel de Mecánico" : "Menú principal"}
           </p>
 
           {navItems.map((item) => {
@@ -725,7 +773,7 @@ function MechanicsSolutionsDashboard() {
             );
           })}
 
-          {!isClient && (
+          {isAdmin && (
             <div className="pt-5 mt-5 border-t border-white/10 space-y-1">
               <p className="text-[10px] uppercase tracking-widest text-slate-500 font-bold px-3 mb-2">
                 Administración
@@ -841,7 +889,7 @@ function MechanicsSolutionsDashboard() {
                 <input
                   value={search}
                   onChange={(event) => setSearch(event.target.value)}
-                  placeholder="Buscar información..."
+                  placeholder="Buscar unidad o código..."
                   className="w-64 md:w-[390px] bg-slate-100 border border-slate-100 rounded-full pl-12 pr-5 py-3 text-sm text-slate-800"
                 />
               </div>
@@ -849,11 +897,11 @@ function MechanicsSolutionsDashboard() {
           </div>
 
           <div className="flex items-center gap-4">
-            {!isClient && (
+            {isAdmin && (
               <button
                 onClick={() => setActiveTab("clientPortal")}
                 className="relative p-2 text-slate-600"
-                title="Alertas y solicitudes"
+                title="Alertas y solicitudes de clientes"
               >
                 <Bell className="w-6 h-6" />
                 {lowStock.length + pendingRequests.length > 0 && (
@@ -893,11 +941,13 @@ function MechanicsSolutionsDashboard() {
                 {pageTitles[effectiveTab]}
               </h2>
               <p className="text-xs text-slate-500 mt-1">
-                Información sincronizada con tu taller.
+                {isMechanic
+                  ? "Unidades asignadas y pendientes para trabajar hoy."
+                  : "Información sincronizada con tu taller."}
               </p>
             </div>
 
-            {!isClient && (
+            {isAdmin && (
               <button
                 onClick={() => setShowNewOrder(true)}
                 className="flex items-center gap-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl px-5 py-3 text-sm font-bold shadow-lg shadow-blue-200 transition"
@@ -908,10 +958,9 @@ function MechanicsSolutionsDashboard() {
             )}
           </div>
 
-          {/* DASHBOARD */}
-          {effectiveTab === "dashboard" && (
+          {/* DASHBOARD (SOLO ADMINISTRADOR) */}
+          {effectiveTab === "dashboard" && isAdmin && (
             <div className="space-y-6 animate-fade-in">
-              {/* HERO BANNER */}
               <section
                 className="relative min-h-[235px] md:min-h-[270px] rounded-2xl overflow-hidden bg-cover bg-center flex items-center shadow-lg"
                 style={{
@@ -943,7 +992,6 @@ function MechanicsSolutionsDashboard() {
                 </div>
               </section>
 
-              {/* STATISTICS */}
               <section className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
                 {[
                   {
@@ -1004,7 +1052,6 @@ function MechanicsSolutionsDashboard() {
                 })}
               </section>
 
-              {/* ORDERS + ACTIVITY */}
               <section className="grid grid-cols-1 xl:grid-cols-[1.7fr_1fr] gap-5">
                 <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
                   <div className="px-5 py-4 border-b border-slate-100 flex justify-between items-center">
@@ -1173,142 +1220,35 @@ function MechanicsSolutionsDashboard() {
                   </div>
                 </div>
               </section>
-
-              {/* QUICK ACCESS */}
-              <section className="grid grid-cols-1 md:grid-cols-3 gap-5">
-                <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
-                  <h3 className="font-black text-lg mb-4 flex items-center gap-2">
-                    <ZapIcon />
-                    Accesos rápidos
-                  </h3>
-
-                  <div className="grid grid-cols-2 gap-3">
-                    <button
-                      onClick={() => setShowNewOrder(true)}
-                      className="rounded-xl bg-blue-600 hover:bg-blue-700 text-white p-4 flex flex-col items-center gap-2 font-bold text-sm"
-                    >
-                      <Wrench className="w-7 h-7" />
-                      Nueva Orden
-                    </button>
-
-                    <button
-                      onClick={() => setActiveTab("bays")}
-                      className="rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white p-4 flex flex-col items-center gap-2 font-bold text-sm"
-                    >
-                      <Truck className="w-7 h-7" />
-                      Vehículos
-                    </button>
-
-                    <button
-                      onClick={() => setActiveTab("orders")}
-                      className="rounded-xl bg-violet-600 hover:bg-violet-700 text-white p-4 flex flex-col items-center gap-2 font-bold text-sm"
-                    >
-                      <ClipboardList className="w-7 h-7" />
-                      Diagnósticos
-                    </button>
-
-                    <button
-                      onClick={() => setActiveTab("adminReports")}
-                      className="rounded-xl bg-amber-500 hover:bg-amber-600 text-white p-4 flex flex-col items-center gap-2 font-bold text-sm"
-                    >
-                      <Receipt className="w-7 h-7" />
-                      Facturación
-                    </button>
-                  </div>
-                </div>
-
-                <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
-                  <h3 className="font-black text-lg mb-4">
-                    Resumen de órdenes
-                  </h3>
-
-                  <div className="space-y-4">
-                    {STATUSES.map((status) => {
-                      const count = data.workOrders.filter(
-                        (order) => order.status === status
-                      ).length;
-
-                      return (
-                        <div key={status}>
-                          <div className="flex justify-between text-xs mb-1.5">
-                            <span className="text-slate-600 font-medium">
-                              {status}
-                            </span>
-                            <span className="font-black">{count}</span>
-                          </div>
-                          <div className="h-2 bg-slate-100 rounded-full overflow-hidden">
-                            <div
-                              className="h-full bg-blue-500 rounded-full"
-                              style={{
-                                width: `${
-                                  data.workOrders.length
-                                    ? (count / data.workOrders.length) * 100
-                                    : 0
-                                }%`,
-                              }}
-                            />
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                </div>
-
-                <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
-                  <h3 className="font-black text-lg mb-4">Inventario</h3>
-
-                  <div className="flex items-center gap-3 mb-5">
-                    <div className="w-12 h-12 bg-blue-100 rounded-xl flex items-center justify-center">
-                      <Package className="w-6 h-6 text-blue-600" />
-                    </div>
-                    <div>
-                      <p className="text-2xl font-black">
-                        {data.inventory.length}
-                      </p>
-                      <p className="text-xs text-slate-500">
-                        Tipos de repuestos
-                      </p>
-                    </div>
-                  </div>
-
-                  <div className="flex items-center gap-2 text-sm">
-                    <AlertTriangle className="w-5 h-5 text-amber-500" />
-                    <span className="text-slate-600">
-                      {lowStock.length} productos necesitan reposición.
-                    </span>
-                  </div>
-
-                  <button
-                    onClick={() => setActiveTab("inventory")}
-                    className="mt-5 w-full bg-slate-100 hover:bg-slate-200 rounded-xl py-3 text-sm font-bold text-blue-700"
-                  >
-                    Administrar inventario
-                  </button>
-                </div>
-              </section>
             </div>
           )}
 
-          {/* ORDERS */}
+          {/* ORDERS (ÓRDENES DE TRABAJO PARA ADMIN / TAREAS DE HOY PARA MECÁNICO) */}
           {effectiveTab === "orders" && (
             <section className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden animate-fade-in">
               <div className="p-5 border-b border-slate-100 flex flex-wrap justify-between items-center gap-3">
                 <div>
-                  <h3 className="font-black text-lg">Registro de órdenes</h3>
+                  <h3 className="font-black text-lg">
+                    {isMechanic
+                      ? "Mis tareas de hoy"
+                      : "Registro de órdenes"}
+                  </h3>
                   <p className="text-xs text-slate-500 mt-1">
-                    {filteredOrders.length} resultados · Haz clic en
-                    &ldquo;Ficha&rdquo; para subir foto del camión, pieza dañada
-                    y pieza nueva.
+                    {displayedOrders.length} resultados · Haz clic en
+                    &ldquo;Ficha y Fotos&rdquo; para registrar diagnóstico,
+                    foto del camión, pieza dañada y pieza nueva.
                   </p>
                 </div>
 
-                <button
-                  onClick={() => setShowNewOrder(true)}
-                  className="bg-blue-600 text-white rounded-xl px-4 py-2.5 text-sm font-bold flex gap-2 items-center"
-                >
-                  <Plus className="w-4 h-4" />
-                  Crear orden
-                </button>
+                {isAdmin && (
+                  <button
+                    onClick={() => setShowNewOrder(true)}
+                    className="bg-blue-600 text-white rounded-xl px-4 py-2.5 text-sm font-bold flex gap-2 items-center"
+                  >
+                    <Plus className="w-4 h-4" />
+                    Crear orden
+                  </button>
+                )}
               </div>
 
               <div className="overflow-x-auto">
@@ -1321,13 +1261,13 @@ function MechanicsSolutionsDashboard() {
                       <th className="p-4">Mecánico</th>
                       <th className="p-4">Descripción</th>
                       <th className="p-4">Estado</th>
-                      <th className="p-4">Costo</th>
+                      {isAdmin && <th className="p-4">Costo</th>}
                       <th className="p-4">Acciones</th>
                     </tr>
                   </thead>
 
                   <tbody>
-                    {filteredOrders.map((order) => (
+                    {displayedOrders.map((order) => (
                       <tr
                         key={order._id}
                         className="border-t border-slate-100 hover:bg-blue-50/40"
@@ -1361,25 +1301,31 @@ function MechanicsSolutionsDashboard() {
                         </td>
 
                         <td className="p-4">
-                          <select
-                            value={order.mechanics[0]?._id || ""}
-                            onChange={(e) => {
-                              if (e.target.value) {
-                                updateOrder({
-                                  orderId: order._id,
-                                  mechanicId: e.target.value as Id<"users">,
-                                });
-                              }
-                            }}
-                            className="bg-slate-50 border border-slate-200 rounded-lg px-2 py-1.5 text-xs font-semibold"
-                          >
-                            <option value="">Sin asignar</option>
-                            {data.mechanics.map((m) => (
-                              <option key={m._id} value={m._id}>
-                                {m.name}
-                              </option>
-                            ))}
-                          </select>
+                          {isAdmin ? (
+                            <select
+                              value={order.mechanics[0]?._id || ""}
+                              onChange={(e) => {
+                                if (e.target.value) {
+                                  updateOrder({
+                                    orderId: order._id,
+                                    mechanicId: e.target.value as Id<"users">,
+                                  });
+                                }
+                              }}
+                              className="bg-slate-50 border border-slate-200 rounded-lg px-2 py-1.5 text-xs font-semibold"
+                            >
+                              <option value="">Sin asignar</option>
+                              {data.mechanics.map((m) => (
+                                <option key={m._id} value={m._id}>
+                                  {m.name}
+                                </option>
+                              ))}
+                            </select>
+                          ) : (
+                            <span className="text-xs font-bold text-slate-700">
+                              {order.mechanics[0]?.name || "Asignado"}
+                            </span>
+                          )}
                         </td>
 
                         <td className="p-4 max-w-[220px]">
@@ -1412,9 +1358,11 @@ function MechanicsSolutionsDashboard() {
                           </select>
                         </td>
 
-                        <td className="p-4 font-bold">
-                          {money(order.totalCost)}
-                        </td>
+                        {isAdmin && (
+                          <td className="p-4 font-bold">
+                            {money(order.totalCost)}
+                          </td>
+                        )}
 
                         <td className="p-4">
                           <button
@@ -1429,13 +1377,15 @@ function MechanicsSolutionsDashboard() {
                       </tr>
                     ))}
 
-                    {filteredOrders.length === 0 && (
+                    {displayedOrders.length === 0 && (
                       <tr>
                         <td
-                          colSpan={8}
+                          colSpan={isAdmin ? 8 : 7}
                           className="p-10 text-center text-slate-400"
                         >
-                          No se encontraron órdenes.
+                          {isMechanic
+                            ? "No tienes tareas pendientes asignadas para hoy."
+                            : "No se encontraron órdenes."}
                         </td>
                       </tr>
                     )}
@@ -1561,81 +1511,10 @@ function MechanicsSolutionsDashboard() {
                   );
                 })}
               </div>
-
-              <div className="bg-white rounded-2xl border border-slate-200 p-5">
-                <h3 className="font-black text-lg mb-4">Todas las unidades</h3>
-
-                <div className="overflow-x-auto">
-                  <table className="w-full text-sm text-left">
-                    <thead className="bg-slate-50 text-slate-500 text-xs">
-                      <tr>
-                        <th className="p-3">Foto</th>
-                        <th className="p-3">Unidad</th>
-                        <th className="p-3">Vehículo</th>
-                        <th className="p-3">VIN</th>
-                        <th className="p-3">Placa</th>
-                        <th className="p-3">Ubicación</th>
-                        <th className="p-3">Actualizar Foto</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {data.trucks.map((truck) => (
-                        <tr
-                          key={truck._id}
-                          className="border-t border-slate-100"
-                        >
-                          <td className="p-3">
-                            <img
-                              src={getTruckImage(truck)}
-                              alt={truck.makeModel}
-                              className="w-14 h-10 object-cover rounded-lg border border-slate-200"
-                            />
-                          </td>
-                          <td className="p-3 font-bold">{truck.unitNumber}</td>
-                          <td className="p-3">{truck.makeModel}</td>
-                          <td className="p-3 font-mono text-xs">{truck.vin}</td>
-                          <td className="p-3">{truck.plate}</td>
-                          <td className="p-3">{truck.location}</td>
-                          <td className="p-3">
-                            <label className="cursor-pointer inline-flex items-center gap-1.5 bg-blue-50 hover:bg-blue-100 text-blue-700 px-3 py-1.5 rounded-lg text-xs font-bold">
-                              <Camera className="w-3.5 h-3.5" />
-                              {uploadingTruckId === truck._id
-                                ? "Subiendo..."
-                                : "Subir foto"}
-                              <input
-                                type="file"
-                                accept="image/*"
-                                className="hidden"
-                                disabled={uploadingTruckId === truck._id}
-                                onChange={(e) => {
-                                  const file = e.target.files?.[0];
-                                  if (file) {
-                                    handleQuickTruckPhoto(truck._id, file);
-                                  }
-                                }}
-                              />
-                            </label>
-                          </td>
-                        </tr>
-                      ))}
-                      {data.trucks.length === 0 && (
-                        <tr>
-                          <td
-                            colSpan={7}
-                            className="p-8 text-center text-slate-400"
-                          >
-                            No hay unidades registradas todavía.
-                          </td>
-                        </tr>
-                      )}
-                    </tbody>
-                  </table>
-                </div>
-              </div>
             </section>
           )}
 
-          {/* INVENTORY */}
+          {/* INVENTORY (PRECIOS SOLO VISIBLES Y EDITABLES POR ADMIN) */}
           {effectiveTab === "inventory" && (
             <section className="space-y-5 animate-fade-in">
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
@@ -1700,7 +1579,7 @@ function MechanicsSolutionsDashboard() {
                         <th className="p-4">Vehículo Compatible</th>
                         <th className="p-4">Categoría</th>
                         <th className="p-4">Stock</th>
-                        <th className="p-4">Precio</th>
+                        {isAdmin && <th className="p-4">Precio</th>}
                         <th className="p-4">Estado</th>
                       </tr>
                     </thead>
@@ -1763,9 +1642,11 @@ function MechanicsSolutionsDashboard() {
                               {part.category}
                             </td>
                             <td className="p-4 font-black">{part.stockQty}</td>
-                            <td className="p-4 font-bold">
-                              {money(part.unitPrice)}
-                            </td>
+                            {isAdmin && (
+                              <td className="p-4 font-bold">
+                                {money(part.unitPrice)}
+                              </td>
+                            )}
                             <td className="p-4">
                               <span
                                 className={`px-3 py-1 rounded-full text-xs font-bold ${
@@ -1783,11 +1664,10 @@ function MechanicsSolutionsDashboard() {
                       {data.inventory.length === 0 && (
                         <tr>
                           <td
-                            colSpan={8}
+                            colSpan={isAdmin ? 8 : 7}
                             className="p-8 text-center text-slate-400"
                           >
-                            No hay repuestos en inventario. Haz clic en
-                            &ldquo;+ Agregar pieza&rdquo;.
+                            No hay repuestos en inventario.
                           </td>
                         </tr>
                       )}
@@ -1801,18 +1681,13 @@ function MechanicsSolutionsDashboard() {
                   Registrar repuesto utilizado
                 </h3>
 
-                <p className="text-xs text-slate-500 mb-4">
-                  Selecciona una orden y utiliza el botón de cada repuesto para
-                  descontarlo del inventario.
-                </p>
-
                 <select
                   value={consumeOrderId}
                   onChange={(event) => setConsumeOrderId(event.target.value)}
                   className="w-full md:max-w-md bg-slate-50 border border-slate-200 rounded-xl p-3 text-sm mb-4"
                 >
                   <option value="">Seleccionar orden de trabajo</option>
-                  {data.workOrders
+                  {displayedOrders
                     .filter((order) => order.status !== "Listo")
                     .map((order) => (
                       <option key={order._id} value={order._id}>
@@ -1854,7 +1729,8 @@ function MechanicsSolutionsDashboard() {
                             {part.compatibleVehicle
                               ? `${part.compatibleVehicle} · `
                               : ""}
-                            Stock: {part.stockQty} · {money(part.unitPrice)}
+                            Stock: {part.stockQty}
+                            {isAdmin ? ` · ${money(part.unitPrice)}` : ""}
                           </p>
                         </div>
                       </div>
@@ -1879,8 +1755,8 @@ function MechanicsSolutionsDashboard() {
             </section>
           )}
 
-          {/* CLIENT PORTAL (Y PANEL EXCLUSIVO DEL CLIENTE: SOLO NUEVA ORDEN) */}
-          {effectiveTab === "clientPortal" && (
+          {/* CLIENT PORTAL (SOLO CLIENTES Y ADMINISTRADORES) */}
+          {effectiveTab === "clientPortal" && (isClient || isAdmin) && (
             <section className="space-y-6 animate-fade-in">
               {isClient ? (
                 <div className="bg-white rounded-2xl border-2 border-blue-200 p-6 shadow-sm">
@@ -1959,11 +1835,13 @@ function MechanicsSolutionsDashboard() {
                 <>
                   <div className="rounded-2xl bg-gradient-to-r from-[#061a3b] to-blue-700 p-7 text-white">
                     <UserCheck className="w-10 h-10 text-blue-300 mb-4" />
-                    <h3 className="text-2xl font-black">Portal de clientes</h3>
+                    <h3 className="text-2xl font-black">
+                      Portal de clientes (Vista de Administrador)
+                    </h3>
                     <p className="text-blue-100 text-sm mt-2 max-w-xl">
                       Recibe las unidades reportadas por tus clientes, asígnales
-                      un mecánico y publica sus fichas técnicas con fotos antes y
-                      después.
+                      un mecánico y publica sus fichas técnicas con precios y
+                      fotos antes y después.
                     </p>
                   </div>
 
@@ -2101,15 +1979,6 @@ function MechanicsSolutionsDashboard() {
                                     {order.truck?.unitNumber} —{" "}
                                     {order.truck?.makeModel}
                                   </p>
-                                  <p className="text-xs text-slate-500">
-                                    {order.truck?.year
-                                      ? `Año ${order.truck.year} · `
-                                      : ""}
-                                    {order.truck?.engine || ""}{" "}
-                                    {order.truck?.mileage
-                                      ? `· ${order.truck.mileage}`
-                                      : ""}
-                                  </p>
                                   <p className="text-xs text-slate-600 mt-0.5">
                                     {order.faultDescription}
                                   </p>
@@ -2126,59 +1995,6 @@ function MechanicsSolutionsDashboard() {
                                   </span>
                                 )}
                               </div>
-
-                              {order.technicalReport?.publishedToClient && (
-                                <div className="bg-blue-50/70 border border-blue-100 rounded-xl p-4 text-xs text-slate-800 space-y-3">
-                                  <div>
-                                    <p className="font-bold text-blue-900 mb-1">
-                                      Diagnóstico del mecánico (
-                                      {order.technicalReport.mechanicName}):
-                                    </p>
-                                    <p>{order.technicalReport.rootCause}</p>
-                                  </div>
-
-                                  {order.technicalReport.recommendedParts && (
-                                    <p>
-                                      <strong>
-                                        Piezas colocadas / trabajo:
-                                      </strong>{" "}
-                                      {order.technicalReport.recommendedParts}
-                                    </p>
-                                  )}
-
-                                  {(order.damagedPartUrl ||
-                                    order.newPartUrl ||
-                                    order.evidencePhotoUrl) && (
-                                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2">
-                                      {order.damagedPartUrl && (
-                                        <div className="bg-white p-2 rounded-lg border border-red-200">
-                                          <p className="text-[11px] font-bold text-red-600 mb-1">
-                                            Pieza dañada (Antes)
-                                          </p>
-                                          <img
-                                            src={order.damagedPartUrl}
-                                            alt="Pieza dañada"
-                                            className="w-full h-44 object-cover rounded"
-                                          />
-                                        </div>
-                                      )}
-
-                                      {order.newPartUrl && (
-                                        <div className="bg-white p-2 rounded-lg border border-emerald-200">
-                                          <p className="text-[11px] font-bold text-emerald-600 mb-1">
-                                            Pieza nueva colocada (Después)
-                                          </p>
-                                          <img
-                                            src={order.newPartUrl}
-                                            alt="Pieza nueva colocada"
-                                            className="w-full h-44 object-cover rounded"
-                                          />
-                                        </div>
-                                      )}
-                                    </div>
-                                  )}
-                                </div>
-                              )}
                             </div>
                           ))}
 
@@ -2198,7 +2014,7 @@ function MechanicsSolutionsDashboard() {
           )}
 
           {/* ADMIN: CLIENTES */}
-          {effectiveTab === "adminClients" && !isClient && (
+          {effectiveTab === "adminClients" && isAdmin && (
             <section className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm space-y-6">
               <div className="flex flex-wrap justify-between items-center gap-4">
                 <div>
@@ -2207,73 +2023,68 @@ function MechanicsSolutionsDashboard() {
                   </h3>
                   <p className="text-xs text-slate-500 mt-1">
                     Precarga las 7 compañías contratistas de una vez o da de alta
-                    clientes individuales con su usuario y contraseña desde
-                    Mecánicos y Roles.
+                    clientes individuales.
                   </p>
                 </div>
 
-                {isAdmin && (
-                  <button
-                    onClick={async () => {
-                      const res = await seedClients();
-                      alert(res);
-                    }}
-                    className="flex items-center gap-2 bg-emerald-600 hover:bg-emerald-700 text-white px-4 py-2.5 rounded-xl text-xs font-bold shadow transition"
-                  >
-                    <Users className="w-4 h-4" />
-                    Precargar las 7 compañías
-                  </button>
-                )}
+                <button
+                  onClick={async () => {
+                    const res = await seedClients();
+                    alert(res);
+                  }}
+                  className="flex items-center gap-2 bg-emerald-600 hover:bg-emerald-700 text-white px-4 py-2.5 rounded-xl text-xs font-bold shadow transition"
+                >
+                  <Users className="w-4 h-4" />
+                  Precargar las 7 compañías
+                </button>
               </div>
 
-              {isAdmin && (
-                <form
-                  onSubmit={async (e) => {
-                    e.preventDefault();
-                    if (!newMemberName.trim() || !newMemberEmail.trim()) return;
-                    await createTeamMember({
-                      name: newMemberName,
-                      companyName: newMemberCompany || newMemberName,
-                      email: newMemberEmail,
-                      role: "client",
-                    });
-                    setNewMemberName("");
-                    setNewMemberCompany("");
-                    setNewMemberEmail("");
-                    alert("Cliente registrado.");
-                  }}
-                  className="grid grid-cols-1 sm:grid-cols-4 gap-3 bg-slate-50 p-4 rounded-xl border border-slate-200"
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  if (!newMemberName.trim() || !newMemberEmail.trim()) return;
+                  await createTeamMember({
+                    name: newMemberName,
+                    companyName: newMemberCompany || newMemberName,
+                    email: newMemberEmail,
+                    role: "client",
+                  });
+                  setNewMemberName("");
+                  setNewMemberCompany("");
+                  setNewMemberEmail("");
+                  alert("Cliente registrado.");
+                }}
+                className="grid grid-cols-1 sm:grid-cols-4 gap-3 bg-slate-50 p-4 rounded-xl border border-slate-200"
+              >
+                <input
+                  required
+                  value={newMemberCompany}
+                  onChange={(e) => setNewMemberCompany(e.target.value)}
+                  placeholder="Nombre de la Compañía (Ej. North West)"
+                  className="bg-white border border-slate-200 rounded-lg px-3 py-2.5 text-xs"
+                />
+                <input
+                  required
+                  value={newMemberName}
+                  onChange={(e) => setNewMemberName(e.target.value)}
+                  placeholder="Nombre del Contacto / Encargado"
+                  className="bg-white border border-slate-200 rounded-lg px-3 py-2.5 text-xs"
+                />
+                <input
+                  required
+                  type="text"
+                  value={newMemberEmail}
+                  onChange={(e) => setNewMemberEmail(e.target.value)}
+                  placeholder="Usuario o correo de acceso (Ej. northwest)"
+                  className="bg-white border border-slate-200 rounded-lg px-3 py-2.5 text-xs"
+                />
+                <button
+                  type="submit"
+                  className="bg-blue-600 hover:bg-blue-700 text-white rounded-lg px-4 py-2.5 text-xs font-bold"
                 >
-                  <input
-                    required
-                    value={newMemberCompany}
-                    onChange={(e) => setNewMemberCompany(e.target.value)}
-                    placeholder="Nombre de la Compañía (Ej. North West)"
-                    className="bg-white border border-slate-200 rounded-lg px-3 py-2.5 text-xs"
-                  />
-                  <input
-                    required
-                    value={newMemberName}
-                    onChange={(e) => setNewMemberName(e.target.value)}
-                    placeholder="Nombre del Contacto / Encargado"
-                    className="bg-white border border-slate-200 rounded-lg px-3 py-2.5 text-xs"
-                  />
-                  <input
-                    required
-                    type="text"
-                    value={newMemberEmail}
-                    onChange={(e) => setNewMemberEmail(e.target.value)}
-                    placeholder="Usuario o correo de acceso (Ej. northwest)"
-                    className="bg-white border border-slate-200 rounded-lg px-3 py-2.5 text-xs"
-                  />
-                  <button
-                    type="submit"
-                    className="bg-blue-600 hover:bg-blue-700 text-white rounded-lg px-4 py-2.5 text-xs font-bold"
-                  >
-                    + Registrar Cliente
-                  </button>
-                </form>
-              )}
+                  + Registrar Cliente
+                </button>
+              </form>
 
               <div className="overflow-x-auto">
                 <table className="w-full text-sm text-left">
@@ -2311,24 +2122,14 @@ function MechanicsSolutionsDashboard() {
                         </tr>
                       );
                     })}
-                    {data.clients.length === 0 && (
-                      <tr>
-                        <td
-                          colSpan={5}
-                          className="p-8 text-center text-slate-400"
-                        >
-                          No hay compañías clientes registradas todavía.
-                        </td>
-                      </tr>
-                    )}
                   </tbody>
                 </table>
               </div>
             </section>
           )}
 
-          {/* ADMIN: MECÁNICOS, CREACIÓN CON USUARIO + CONTRASEÑA Y ASIGNACIÓN DE ROLES */}
-          {effectiveTab === "adminMechanics" && !isClient && (
+          {/* ADMIN: MECÁNICOS Y ROLES */}
+          {effectiveTab === "adminMechanics" && isAdmin && (
             <section className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm space-y-6">
               <div className="flex flex-wrap justify-between items-center gap-4">
                 <div>
@@ -2341,33 +2142,31 @@ function MechanicsSolutionsDashboard() {
                   </p>
                 </div>
 
-                {isAdmin && (
-                  <div className="flex flex-wrap gap-2">
-                    <button
-                      onClick={async () => {
-                        await seedTeam();
-                        setAdminStatusMsg(
-                          "Perfiles base cargados: Rolando L, Daham Blom, Marvin y Jorjand."
-                        );
-                      }}
-                      className="flex items-center gap-2 bg-blue-600 hover:bg-blue-700 text-white px-4 py-2.5 rounded-xl text-xs font-bold shadow transition"
-                    >
-                      <ShieldCheck className="w-4 h-4" />
-                      Crear equipo base
-                    </button>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    onClick={async () => {
+                      await seedTeam();
+                      setAdminStatusMsg(
+                        "Perfiles base cargados: Rolando L, Daham Blom, Marvin y Jorjand."
+                      );
+                    }}
+                    className="flex items-center gap-2 bg-blue-600 hover:bg-blue-700 text-white px-4 py-2.5 rounded-xl text-xs font-bold shadow transition"
+                  >
+                    <ShieldCheck className="w-4 h-4" />
+                    Crear equipo base
+                  </button>
 
-                    <button
-                      onClick={async () => {
-                        const res = await seedClients();
-                        setAdminStatusMsg(res);
-                      }}
-                      className="flex items-center gap-2 bg-emerald-600 hover:bg-emerald-700 text-white px-4 py-2.5 rounded-xl text-xs font-bold shadow transition"
-                    >
-                      <Users className="w-4 h-4" />
-                      Precargar 7 flotas
-                    </button>
-                  </div>
-                )}
+                  <button
+                    onClick={async () => {
+                      const res = await seedClients();
+                      setAdminStatusMsg(res);
+                    }}
+                    className="flex items-center gap-2 bg-emerald-600 hover:bg-emerald-700 text-white px-4 py-2.5 rounded-xl text-xs font-bold shadow transition"
+                  >
+                    <Users className="w-4 h-4" />
+                    Precargar 7 flotas
+                  </button>
+                </div>
               </div>
 
               {adminStatusMsg && (
@@ -2376,129 +2175,73 @@ function MechanicsSolutionsDashboard() {
                 </div>
               )}
 
-              {isAdmin && (
-                <form
-                  onSubmit={handleCreateCredentialAccess}
-                  className="bg-slate-50 p-4 rounded-xl border border-slate-200 space-y-3"
-                >
-                  <p className="text-xs font-black uppercase tracking-wider text-slate-700">
-                    Crear acceso con Usuario y Contraseña
-                  </p>
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                    <input
-                      required
-                      value={credName}
-                      onChange={(e) => setCredName(e.target.value)}
-                      placeholder="Nombre o Compañía (Ej. NORTH WEST)"
-                      className="bg-white border border-slate-200 rounded-lg px-3 py-2.5 text-xs"
-                    />
-                    <input
-                      required
-                      value={credUsername}
-                      onChange={(e) => setCredUsername(e.target.value)}
-                      placeholder="Usuario (Ej. northwest o jorjandlugo)"
-                      className="bg-white border border-slate-200 rounded-lg px-3 py-2.5 text-xs"
-                    />
-                    <input
-                      required
-                      type="password"
-                      value={credPassword}
-                      onChange={(e) => setCredPassword(e.target.value)}
-                      placeholder="Contraseña inicial"
-                      className="bg-white border border-slate-200 rounded-lg px-3 py-2.5 text-xs"
-                    />
-                    <input
-                      type="email"
-                      value={credEmail}
-                      onChange={(e) => setCredEmail(e.target.value)}
-                      placeholder="Correo (opcional)"
-                      className="bg-white border border-slate-200 rounded-lg px-3 py-2.5 text-xs"
-                    />
-                    <input
-                      value={credCompany}
-                      onChange={(e) => setCredCompany(e.target.value)}
-                      placeholder="Compañía (opcional)"
-                      className="bg-white border border-slate-200 rounded-lg px-3 py-2.5 text-xs"
-                    />
-                    <div className="flex gap-2">
-                      <select
-                        value={credRole}
-                        onChange={(e) =>
-                          setCredRole(
-                            e.target.value as "admin" | "mechanic" | "client"
-                          )
-                        }
-                        className="flex-1 bg-white border border-slate-200 rounded-lg px-3 py-2.5 text-xs font-bold"
-                      >
-                        <option value="mechanic">Mecánico</option>
-                        <option value="client">Cliente</option>
-                        <option value="admin">Administrador</option>
-                      </select>
-                      <button
-                        type="submit"
-                        disabled={creatingCredential}
-                        className="bg-blue-600 hover:bg-blue-700 disabled:bg-slate-300 text-white rounded-lg px-4 py-2.5 text-xs font-bold whitespace-nowrap"
-                      >
-                        {creatingCredential ? "Creando..." : "+ Crear Acceso"}
-                      </button>
-                    </div>
-                  </div>
-                </form>
-              )}
-
-              {isAdmin && (
-                <form
-                  onSubmit={async (e) => {
-                    e.preventDefault();
-                    if (!newMemberName.trim() || !newMemberEmail.trim()) return;
-                    await createTeamMember({
-                      name: newMemberName,
-                      email: newMemberEmail,
-                      role: newMemberRole,
-                    });
-                    setNewMemberName("");
-                    setNewMemberEmail("");
-                    setNewMemberRole("mechanic");
-                    setAdminStatusMsg("Perfil agregado en el taller.");
-                  }}
-                  className="grid grid-cols-1 sm:grid-cols-4 gap-3 bg-slate-50 p-4 rounded-xl border border-slate-200"
-                >
+              <form
+                onSubmit={handleCreateCredentialAccess}
+                className="bg-slate-50 p-4 rounded-xl border border-slate-200 space-y-3"
+              >
+                <p className="text-xs font-black uppercase tracking-wider text-slate-700">
+                  Crear acceso con Usuario y Contraseña
+                </p>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                   <input
                     required
-                    value={newMemberName}
-                    onChange={(e) => setNewMemberName(e.target.value)}
-                    placeholder="Nombre completo"
-                    className="bg-white border border-slate-200 rounded-lg px-3 py-2 text-xs"
+                    value={credName}
+                    onChange={(e) => setCredName(e.target.value)}
+                    placeholder="Nombre o Compañía (Ej. NORTH WEST)"
+                    className="bg-white border border-slate-200 rounded-lg px-3 py-2.5 text-xs"
                   />
                   <input
                     required
+                    value={credUsername}
+                    onChange={(e) => setCredUsername(e.target.value)}
+                    placeholder="Usuario (Ej. northwest o jorjandlugo)"
+                    className="bg-white border border-slate-200 rounded-lg px-3 py-2.5 text-xs"
+                  />
+                  <input
+                    required
+                    type="password"
+                    value={credPassword}
+                    onChange={(e) => setCredPassword(e.target.value)}
+                    placeholder="Contraseña inicial"
+                    className="bg-white border border-slate-200 rounded-lg px-3 py-2.5 text-xs"
+                  />
+                  <input
                     type="email"
-                    value={newMemberEmail}
-                    onChange={(e) => setNewMemberEmail(e.target.value)}
-                    placeholder="Correo electrónico"
-                    className="bg-white border border-slate-200 rounded-lg px-3 py-2 text-xs"
+                    value={credEmail}
+                    onChange={(e) => setCredEmail(e.target.value)}
+                    placeholder="Correo (opcional)"
+                    className="bg-white border border-slate-200 rounded-lg px-3 py-2.5 text-xs"
                   />
-                  <select
-                    value={newMemberRole}
-                    onChange={(e) =>
-                      setNewMemberRole(
-                        e.target.value as "admin" | "mechanic" | "client"
-                      )
-                    }
-                    className="bg-white border border-slate-200 rounded-lg px-3 py-2 text-xs font-bold"
-                  >
-                    <option value="mechanic">Mecánico</option>
-                    <option value="admin">Administrador</option>
-                    <option value="client">Cliente</option>
-                  </select>
-                  <button
-                    type="submit"
-                    className="bg-slate-900 hover:bg-slate-800 text-white rounded-lg px-4 py-2 text-xs font-bold"
-                  >
-                    + Agregar perfil
-                  </button>
-                </form>
-              )}
+                  <input
+                    value={credCompany}
+                    onChange={(e) => setCredCompany(e.target.value)}
+                    placeholder="Compañía (opcional)"
+                    className="bg-white border border-slate-200 rounded-lg px-3 py-2.5 text-xs"
+                  />
+                  <div className="flex gap-2">
+                    <select
+                      value={credRole}
+                      onChange={(e) =>
+                        setCredRole(
+                          e.target.value as "admin" | "mechanic" | "client"
+                        )
+                      }
+                      className="flex-1 bg-white border border-slate-200 rounded-lg px-3 py-2.5 text-xs font-bold"
+                    >
+                      <option value="mechanic">Mecánico</option>
+                      <option value="client">Cliente</option>
+                      <option value="admin">Administrador</option>
+                    </select>
+                    <button
+                      type="submit"
+                      disabled={creatingCredential}
+                      className="bg-blue-600 hover:bg-blue-700 disabled:bg-slate-300 text-white rounded-lg px-4 py-2.5 text-xs font-bold whitespace-nowrap"
+                    >
+                      {creatingCredential ? "Creando..." : "+ Crear Acceso"}
+                    </button>
+                  </div>
+                </div>
+              </form>
 
               <div className="overflow-x-auto">
                 <table className="w-full text-sm text-left">
@@ -2508,7 +2251,7 @@ function MechanicsSolutionsDashboard() {
                       <th className="p-4">Correo / Usuario</th>
                       <th className="p-4">Compañía</th>
                       <th className="p-4">Rol Actual</th>
-                      {isAdmin && <th className="p-4">Asignar Rol</th>}
+                      <th className="p-4">Asignar Rol</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -2536,35 +2279,33 @@ function MechanicsSolutionsDashboard() {
                               : "Cliente"}
                           </span>
                         </td>
-                        {isAdmin && (
-                          <td className="p-4">
-                            <select
-                              value={u.role}
-                              onChange={async (e) => {
-                                const nextRole = e.target.value as
-                                  | "admin"
-                                  | "mechanic"
-                                  | "client";
-                                await updateUserRole({
-                                  userId: u._id,
-                                  role: nextRole,
-                                  companyName:
-                                    nextRole === "client"
-                                      ? u.companyName || u.name
-                                      : "Purple Mechanics LLC",
-                                });
-                                setAdminStatusMsg(
-                                  `Rol de ${u.name} actualizado a ${nextRole.toUpperCase()}.`
-                                );
-                              }}
-                              className="bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 text-xs font-bold"
-                            >
-                              <option value="admin">Administrador</option>
-                              <option value="mechanic">Mecánico</option>
-                              <option value="client">Cliente</option>
-                            </select>
-                          </td>
-                        )}
+                        <td className="p-4">
+                          <select
+                            value={u.role}
+                            onChange={async (e) => {
+                              const nextRole = e.target.value as
+                                | "admin"
+                                | "mechanic"
+                                | "client";
+                              await updateUserRole({
+                                userId: u._id,
+                                role: nextRole,
+                                companyName:
+                                  nextRole === "client"
+                                    ? u.companyName || u.name
+                                    : "Purple Mechanics LLC",
+                              });
+                              setAdminStatusMsg(
+                                `Rol de ${u.name} actualizado a ${nextRole.toUpperCase()}.`
+                              );
+                            }}
+                            className="bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 text-xs font-bold"
+                          >
+                            <option value="admin">Administrador</option>
+                            <option value="mechanic">Mecánico</option>
+                            <option value="client">Cliente</option>
+                          </select>
+                        </td>
                       </tr>
                     ))}
                   </tbody>
@@ -2573,8 +2314,8 @@ function MechanicsSolutionsDashboard() {
             </section>
           )}
 
-          {/* ADMIN: FACTURACIÓN Y REPORTES POR COMPAÑÍA */}
-          {effectiveTab === "adminReports" && !isClient && (
+          {/* ADMIN: FACTURACIÓN Y REPORTES (SOLO ADMIN) */}
+          {effectiveTab === "adminReports" && isAdmin && (
             <section className="space-y-6 animate-fade-in">
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                 <div className="bg-white rounded-2xl p-5 border border-slate-200">
@@ -2611,78 +2352,76 @@ function MechanicsSolutionsDashboard() {
                 </div>
               </div>
 
-              {isAdmin && (
-                <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm space-y-4">
-                  <div>
-                    <h3 className="font-black text-lg">
-                      Generar Factura por Compañía
-                    </h3>
-                    <p className="text-xs text-slate-500">
-                      Agrupa todas las órdenes pendientes de facturar de una
-                      compañía cliente en una sola factura lista para cobrar.
-                    </p>
-                  </div>
-
-                  <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-                    <select
-                      value={invoiceClientId}
-                      onChange={(e) => setInvoiceClientId(e.target.value)}
-                      className="bg-slate-50 border border-slate-200 rounded-xl p-3 text-sm font-semibold"
-                    >
-                      <option value="">Seleccionar compañía cliente...</option>
-                      {data.clients.map((c) => {
-                        const unbilledCount = data.workOrders.filter(
-                          (o) => o.clientId === c._id && !o.invoicedId
-                        ).length;
-                        return (
-                          <option key={c._id} value={c._id}>
-                            {c.companyName || c.name} ({unbilledCount} órdenes
-                            sin facturar)
-                          </option>
-                        );
-                      })}
-                    </select>
-
-                    <input
-                      value={invoiceNotes}
-                      onChange={(e) => setInvoiceNotes(e.target.value)}
-                      placeholder="Notas de cobro / Referencia (opcional)"
-                      className="bg-slate-50 border border-slate-200 rounded-xl p-3 text-sm"
-                    />
-
-                    <button
-                      disabled={!invoiceClientId || creatingInvoice}
-                      onClick={async () => {
-                        if (!invoiceClientId) return;
-                        setCreatingInvoice(true);
-                        try {
-                          await createCompanyInvoice({
-                            clientId: invoiceClientId as Id<"users">,
-                            notes: invoiceNotes,
-                          });
-                          setInvoiceClientId("");
-                          setInvoiceNotes("");
-                          alert("Factura generada y guardada para cobro.");
-                        } catch (err) {
-                          alert(
-                            err instanceof Error
-                              ? err.message
-                              : "Error al generar factura."
-                          );
-                        } finally {
-                          setCreatingInvoice(false);
-                        }
-                      }}
-                      className="flex items-center justify-center gap-2 bg-blue-600 hover:bg-blue-700 disabled:bg-slate-300 text-white rounded-xl px-5 py-3 text-sm font-bold"
-                    >
-                      <Receipt className="w-4 h-4" />
-                      {creatingInvoice
-                        ? "Generando..."
-                        : "Generar y Guardar Factura"}
-                    </button>
-                  </div>
+              <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm space-y-4">
+                <div>
+                  <h3 className="font-black text-lg">
+                    Generar Factura por Compañía
+                  </h3>
+                  <p className="text-xs text-slate-500">
+                    Agrupa todas las órdenes pendientes de facturar de una
+                    compañía cliente en una sola factura lista para cobrar.
+                  </p>
                 </div>
-              )}
+
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                  <select
+                    value={invoiceClientId}
+                    onChange={(e) => setInvoiceClientId(e.target.value)}
+                    className="bg-slate-50 border border-slate-200 rounded-xl p-3 text-sm font-semibold"
+                  >
+                    <option value="">Seleccionar compañía cliente...</option>
+                    {data.clients.map((c) => {
+                      const unbilledCount = data.workOrders.filter(
+                        (o) => o.clientId === c._id && !o.invoicedId
+                      ).length;
+                      return (
+                        <option key={c._id} value={c._id}>
+                          {c.companyName || c.name} ({unbilledCount} órdenes sin
+                          facturar)
+                        </option>
+                      );
+                    })}
+                  </select>
+
+                  <input
+                    value={invoiceNotes}
+                    onChange={(e) => setInvoiceNotes(e.target.value)}
+                    placeholder="Notas de cobro / Referencia (opcional)"
+                    className="bg-slate-50 border border-slate-200 rounded-xl p-3 text-sm"
+                  />
+
+                  <button
+                    disabled={!invoiceClientId || creatingInvoice}
+                    onClick={async () => {
+                      if (!invoiceClientId) return;
+                      setCreatingInvoice(true);
+                      try {
+                        await createCompanyInvoice({
+                          clientId: invoiceClientId as Id<"users">,
+                          notes: invoiceNotes,
+                        });
+                        setInvoiceClientId("");
+                        setInvoiceNotes("");
+                        alert("Factura generada y guardada para cobro.");
+                      } catch (err) {
+                        alert(
+                          err instanceof Error
+                            ? err.message
+                            : "Error al generar factura."
+                        );
+                      } finally {
+                        setCreatingInvoice(false);
+                      }
+                    }}
+                    className="flex items-center justify-center gap-2 bg-blue-600 hover:bg-blue-700 disabled:bg-slate-300 text-white rounded-xl px-5 py-3 text-sm font-bold"
+                  >
+                    <Receipt className="w-4 h-4" />
+                    {creatingInvoice
+                      ? "Generando..."
+                      : "Generar y Guardar Factura"}
+                  </button>
+                </div>
+              </div>
 
               <div className="space-y-4">
                 {data.invoices.map((inv) => (
@@ -2709,11 +2448,6 @@ function MechanicsSolutionsDashboard() {
                         <p className="font-bold text-slate-900 mt-1">
                           Compañía: {inv.companyName} · Fecha: {inv.createdAt}
                         </p>
-                        {inv.notes && (
-                          <p className="text-xs text-slate-500 mt-0.5">
-                            Nota: {inv.notes}
-                          </p>
-                        )}
                       </div>
 
                       <div className="flex items-center gap-3">
@@ -2732,7 +2466,7 @@ function MechanicsSolutionsDashboard() {
                           <Printer className="w-5 h-5" />
                         </button>
 
-                        {isAdmin && inv.status === "Pendiente de Cobro" && (
+                        {inv.status === "Pendiente de Cobro" && (
                           <button
                             onClick={() =>
                               markInvoicePaid({ invoiceId: inv._id })
@@ -2744,55 +2478,14 @@ function MechanicsSolutionsDashboard() {
                         )}
                       </div>
                     </div>
-
-                    <div className="overflow-x-auto">
-                      <table className="w-full text-xs text-left">
-                        <thead className="bg-slate-50 text-slate-500 uppercase">
-                          <tr>
-                            <th className="p-3">Orden</th>
-                            <th className="p-3">Camión</th>
-                            <th className="p-3">Diagnóstico / Trabajo</th>
-                            <th className="p-3">Mecánico</th>
-                            <th className="p-3 text-right">Subtotal</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {inv.itemsSummary.map((item, idx) => (
-                            <tr
-                              key={idx}
-                              className="border-t border-slate-100"
-                            >
-                              <td className="p-3 font-bold text-blue-700">
-                                {item.orderCode}
-                              </td>
-                              <td className="p-3 font-bold">
-                                {item.unitNumber}
-                              </td>
-                              <td className="p-3">{item.description}</td>
-                              <td className="p-3">{item.mechanicName}</td>
-                              <td className="p-3 text-right font-bold">
-                                {money(item.amount)}
-                              </td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </div>
                   </div>
                 ))}
-
-                {data.invoices.length === 0 && (
-                  <div className="bg-white rounded-2xl border border-slate-200 p-8 text-center text-slate-400 text-sm">
-                    Aún no has generado facturas. Selecciona una compañía arriba
-                    para agrupar sus órdenes y guardar la factura.
-                  </div>
-                )}
               </div>
             </section>
           )}
 
           {/* ADMIN: CONFIGURACIÓN */}
-          {effectiveTab === "adminSettings" && !isClient && (
+          {effectiveTab === "adminSettings" && isAdmin && (
             <section className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm max-w-2xl space-y-5">
               <div>
                 <h3 className="font-black text-lg">
@@ -2803,62 +2496,36 @@ function MechanicsSolutionsDashboard() {
                 </p>
               </div>
 
-              <div className="space-y-3 text-sm">
-                <div className="flex justify-between items-center p-3.5 rounded-xl bg-slate-50 border border-slate-200">
-                  <span className="font-semibold">Autenticación Clerk</span>
-                  <span className="text-xs font-bold px-3 py-1 rounded-full bg-emerald-100 text-emerald-700">
-                    Conectado ({clerkUser?.username || data.currentUser.email})
-                  </span>
-                </div>
-
-                <div className="flex justify-between items-center p-3.5 rounded-xl bg-slate-50 border border-slate-200">
-                  <span className="font-semibold">Base de datos Convex</span>
-                  <span className="text-xs font-bold px-3 py-1 rounded-full bg-emerald-100 text-emerald-700">
-                    Sincronizada ({data.trucks.length} unidades ·{" "}
-                    {data.inventory.length} repuestos)
-                  </span>
-                </div>
-              </div>
-
-              {isAdmin && (
-                <div className="pt-4 border-t border-slate-100 space-y-3">
-                  <p className="text-xs text-slate-600 font-semibold">
-                    Reiniciar taller desde cero
-                  </p>
-                  <p className="text-xs text-slate-500">
-                    Elimina todos los camiones, órdenes, solicitudes, facturas e
-                    inventario. Tu cuenta de administrador se mantiene intacta.
-                  </p>
-                  <button
-                    disabled={resetting}
-                    onClick={async () => {
-                      const confirmed = window.confirm(
-                        "¿Seguro que deseas eliminar TODOS los camiones, órdenes, facturas e inventario?"
+              <div className="pt-4 border-t border-slate-100 space-y-3">
+                <button
+                  disabled={resetting}
+                  onClick={async () => {
+                    const confirmed = window.confirm(
+                      "¿Seguro que deseas eliminar TODOS los camiones, órdenes, facturas e inventario?"
+                    );
+                    if (!confirmed) return;
+                    setResetting(true);
+                    try {
+                      await resetWorkshop();
+                      alert("Taller limpiado. Todo está en cero.");
+                    } catch (err) {
+                      alert(
+                        err instanceof Error
+                          ? err.message
+                          : "Error al limpiar el taller."
                       );
-                      if (!confirmed) return;
-                      setResetting(true);
-                      try {
-                        await resetWorkshop();
-                        alert("Taller limpiado. Todo está en cero.");
-                      } catch (err) {
-                        alert(
-                          err instanceof Error
-                            ? err.message
-                            : "Error al limpiar el taller."
-                        );
-                      } finally {
-                        setResetting(false);
-                      }
-                    }}
-                    className="flex items-center gap-2 bg-red-600 hover:bg-red-700 disabled:bg-slate-300 text-white px-5 py-3 rounded-xl text-sm font-bold transition"
-                  >
-                    <AlertTriangle className="w-4 h-4" />
-                    {resetting
-                      ? "Limpiando base de datos..."
-                      : "Eliminar todo y empezar desde cero"}
-                  </button>
-                </div>
-              )}
+                    } finally {
+                      setResetting(false);
+                    }
+                  }}
+                  className="flex items-center gap-2 bg-red-600 hover:bg-red-700 disabled:bg-slate-300 text-white px-5 py-3 rounded-xl text-sm font-bold transition"
+                >
+                  <AlertTriangle className="w-4 h-4" />
+                  {resetting
+                    ? "Limpiando base de datos..."
+                    : "Eliminar todo y empezar desde cero"}
+                </button>
+              </div>
             </section>
           )}
 
@@ -2871,7 +2538,7 @@ function MechanicsSolutionsDashboard() {
         </div>
       </main>
 
-      {/* MODAL NUEVA PIEZA INVENTARIO */}
+      {/* MODAL NUEVA PIEZA INVENTARIO (PRECIO SOLO ADMIN) */}
       {showNewPart && (
         <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
           <form
@@ -2963,29 +2630,14 @@ function MechanicsSolutionsDashboard() {
               </label>
               <input
                 required
-                list="vehicle-suggestions"
                 value={partVehicle}
                 onChange={(e) => setPartVehicle(e.target.value)}
                 placeholder="Ej. Freightliner MT45 Cummins 6.7L / Ford F-59 7.3L"
                 className="w-full bg-slate-50 border border-slate-200 rounded-xl p-3 text-sm"
               />
-              <datalist id="vehicle-suggestions">
-                <option value="Freightliner MT45 (Cummins ISB 6.7L)" />
-                <option value="Freightliner MT45 / MT55 (GM 6.0L Gas)" />
-                <option value="Ford F-59 Step Van (7.3L V8 Godzilla)" />
-                <option value="Ford F-450 / E-450 Step Van" />
-                <option value="Freightliner M2 Box Truck (Cummins B6.7)" />
-                <option value="Mercedes-Benz Sprinter 2500 / 3500" />
-                {data.trucks.map((t) => (
-                  <option
-                    key={t._id}
-                    value={`${t.makeModel} (${t.unitNumber})`}
-                  />
-                ))}
-              </datalist>
             </div>
 
-            <div className="grid grid-cols-3 gap-3">
+            <div className={`grid ${isAdmin ? "grid-cols-3" : "grid-cols-2"} gap-3`}>
               <div>
                 <label className="block text-xs font-bold mb-1.5">
                   Cantidad *
@@ -3014,20 +2666,22 @@ function MechanicsSolutionsDashboard() {
                 />
               </div>
 
-              <div>
-                <label className="block text-xs font-bold mb-1.5">
-                  Precio USD *
-                </label>
-                <input
-                  required
-                  type="number"
-                  min="0"
-                  step="0.01"
-                  value={partPrice}
-                  onChange={(e) => setPartPrice(e.target.value)}
-                  className="w-full bg-slate-50 border border-slate-200 rounded-xl p-3 text-sm"
-                />
-              </div>
+              {isAdmin && (
+                <div>
+                  <label className="block text-xs font-bold mb-1.5">
+                    Precio USD *
+                  </label>
+                  <input
+                    required
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    value={partPrice}
+                    onChange={(e) => setPartPrice(e.target.value)}
+                    className="w-full bg-slate-50 border border-slate-200 rounded-xl p-3 text-sm"
+                  />
+                </div>
+              )}
             </div>
 
             <div className="flex gap-3 pt-2">
@@ -3050,8 +2704,8 @@ function MechanicsSolutionsDashboard() {
         </div>
       )}
 
-      {/* MODAL NUEVA ORDEN */}
-      {showNewOrder && (
+      {/* MODAL NUEVA ORDEN (SOLO ADMIN) */}
+      {showNewOrder && isAdmin && (
         <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-sm flex items-center justify-center p-4">
           <form
             onSubmit={handleCreateOrder}
@@ -3146,7 +2800,7 @@ function MechanicsSolutionsDashboard() {
         </div>
       )}
 
-      {/* MODAL FICHA TÉCNICA + FOTOS CAMIÓN / PIEZA DAÑADA / PIEZA NUEVA */}
+      {/* MODAL FICHA TÉCNICA + FOTOS (CAMPO DE PRECIO/COSTO SOLO VISIBLE PARA ADMIN) */}
       {editingOrder && editingOrder.truck && (
         <div className="fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-sm flex items-center justify-center p-3 overflow-y-auto">
           <form
@@ -3312,25 +2966,21 @@ function MechanicsSolutionsDashboard() {
               onChange={setTechParts}
             />
 
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            <div className={`grid grid-cols-1 ${isAdmin ? "md:grid-cols-2" : ""} gap-3`}>
               <Field
                 label="Síntomas reportados"
                 value={techSymptoms}
                 onChange={setTechSymptoms}
               />
-              <Field
-                label="Costo total en USD"
-                value={techCost}
-                onChange={setTechCost}
-                placeholder="150"
-                type="number"
-              />
-            </div>
-
-            <div className="bg-blue-50 border border-blue-100 rounded-xl p-3 text-xs text-blue-800">
-              Al guardar, la ficha técnica, fotos (antes/después) y diagnóstico
-              quedarán publicados en el portal del cliente y listos para
-              facturar.
+              {isAdmin && (
+                <Field
+                  label="Costo total en USD (Solo Administrador)"
+                  value={techCost}
+                  onChange={setTechCost}
+                  placeholder="150"
+                  type="number"
+                />
+              )}
             </div>
 
             <div className="flex gap-3 pt-2">
@@ -3404,8 +3054,4 @@ function TextAreaField({
       />
     </div>
   );
-}
-
-function ZapIcon() {
-  return <Activity className="w-5 h-5 text-blue-600" />;
 }

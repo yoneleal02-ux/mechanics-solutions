@@ -7,6 +7,78 @@ const roleValidator = v.union(
   v.literal("client")
 );
 
+const FLEET_SEED_LIST = [
+  {
+    clerkId: "client_purple_runn",
+    username: "purplerunn",
+    companyName: "Purple Runn",
+    name: "Purple Runn",
+    email: "purplerunn@mechanicssolutions.com",
+  },
+  {
+    clerkId: "client_alpimex",
+    username: "alpimex",
+    companyName: "Alpimex",
+    name: "Alpimex",
+    email: "alpimex@mechanicssolutions.com",
+  },
+  {
+    clerkId: "client_pt_logistics",
+    username: "ptlogistics",
+    companyName: "PT Logistcs",
+    name: "PT Logistcs",
+    email: "ptlogistics@mechanicssolutions.com",
+  },
+  {
+    clerkId: "client_hidden_arrow",
+    username: "hiddenarrow",
+    companyName: "Hidden Arrow",
+    name: "Hidden Arrow",
+    email: "hiddenarrow@mechanicssolutions.com",
+  },
+  {
+    clerkId: "client_dkst_trucks",
+    username: "dksttrucks",
+    companyName: "Dskt Trucks",
+    name: "Dskt Trucks",
+    email: "dksttrucks@mechanicssolutions.com",
+  },
+  {
+    clerkId: "client_summet_delivery",
+    username: "summet",
+    companyName: "Summet Delivery",
+    name: "Summet Delivery",
+    email: "summet@mechanicssolutions.com",
+  },
+  {
+    clerkId: "client_northwest",
+    username: "northwest",
+    companyName: "NORTH WEST",
+    name: "NORTH WEST",
+    email: "northwest@mechanicssolutions.com",
+  },
+];
+
+function normalizeKey(val?: string | null) {
+  return (val ?? "").trim().toLowerCase().replace(/[^a-z0-9]/g, "");
+}
+
+function extractClerkUsername(identity: Record<string, unknown>) {
+  const candidates = [
+    identity.nickname,
+    identity.preferred_username,
+    identity.username,
+    identity.name,
+    typeof identity.email === "string" ? identity.email.split("@")[0] : "",
+  ];
+  for (const c of candidates) {
+    if (typeof c === "string" && c.trim()) {
+      return c.trim();
+    }
+  }
+  return "usuario";
+}
+
 export const syncCurrentUser = mutation({
   args: {},
   handler: async (ctx) => {
@@ -22,52 +94,72 @@ export const syncCurrentUser = mutation({
       return existingByClerk;
     }
 
-    const email = identity.email ?? "";
-    const username =
-      (identity as Record<string, unknown>).nickname?.toString() ??
-      (identity as Record<string, unknown>).preferred_username?.toString() ??
-      identity.name ??
-      email.split("@")[0] ??
-      "usuario";
-
-    const cleanLogin = username.toLowerCase().replace(/[^a-z0-9]/g, "");
+    const email = (identity.email ?? "").trim().toLowerCase();
+    const rawUsername = extractClerkUsername(identity as Record<string, unknown>);
+    const cleanLogin = normalizeKey(rawUsername);
     const allUsers = await ctx.db.query("users").collect();
 
     const matchedUser = allUsers.find((u) => {
-      const cleanCompany = (u.companyName ?? u.name)
-        .toLowerCase()
-        .replace(/[^a-z0-9]/g, "");
-      const cleanName = u.name.toLowerCase().replace(/[^a-z0-9]/g, "");
+      const cleanCompany = normalizeKey(u.companyName);
+      const cleanName = normalizeKey(u.name);
+      const cleanEmailPrefix = normalizeKey((u.email ?? "").split("@")[0]);
+      const cleanEmailFull = (u.email ?? "").trim().toLowerCase();
+
       return (
+        (cleanLogin && cleanCompany && cleanCompany === cleanLogin) ||
         (cleanLogin && cleanCompany && cleanCompany.includes(cleanLogin)) ||
-        (cleanLogin && cleanName && cleanName.includes(cleanLogin)) ||
-        (email && u.email.toLowerCase() === email.toLowerCase())
+        (cleanLogin && cleanName && cleanName === cleanLogin) ||
+        (cleanLogin && cleanEmailPrefix && cleanEmailPrefix === cleanLogin) ||
+        (email && cleanEmailFull === email)
       );
     });
 
     if (matchedUser) {
       await ctx.db.patch(matchedUser._id, {
         clerkId: identity.subject,
-        ...(email ? { email: email.toLowerCase() } : {}),
+        ...(email ? { email } : {}),
       });
       return await ctx.db.get(matchedUser._id);
     }
+
+    const fleetMatch = FLEET_SEED_LIST.find(
+      (f) =>
+        normalizeKey(f.username) === cleanLogin ||
+        normalizeKey(f.companyName) === cleanLogin
+    );
 
     const hasAnyAdmin = allUsers.some(
       (u) => u.role === "admin" && !u.clerkId.startsWith("team_")
     );
     const isOwner =
-      cleanLogin.includes("rolando") || email.toLowerCase().includes("rolando");
-    const assignedRole: "admin" | "mechanic" | "client" =
-      allUsers.length === 0 || (!hasAnyAdmin && isOwner) ? "admin" : "client";
+      cleanLogin.includes("rolando") ||
+      cleanLogin.includes("yoneleal02") ||
+      email.includes("rolando") ||
+      email.includes("yoneleal02");
+
+    const assignedRole: "admin" | "mechanic" | "client" = fleetMatch
+      ? "client"
+      : allUsers.length === 0 || (!hasAnyAdmin && isOwner)
+      ? "admin"
+      : "client";
+
+    const resolvedCompanyName =
+      assignedRole === "admin"
+        ? "Purple Mechanics LLC"
+        : fleetMatch?.companyName || rawUsername;
 
     const newUserId = await ctx.db.insert("users", {
       clerkId: identity.subject,
-      name: assignedRole === "admin" ? "Rolando L" : username,
-      email: email || `${cleanLogin}@mechanicssolutions.local`,
+      name:
+        assignedRole === "admin"
+          ? "Rolando L"
+          : fleetMatch?.name || rawUsername,
+      email:
+        email ||
+        fleetMatch?.email ||
+        `${cleanLogin || "usuario"}@mechanicssolutions.local`,
       role: assignedRole,
-      companyName:
-        assignedRole === "admin" ? "Purple Mechanics LLC" : username,
+      companyName: resolvedCompanyName,
     });
 
     return await ctx.db.get(newUserId);
@@ -158,60 +250,23 @@ export const seedClientCompanies = mutation({
     }
 
     const allUsers = await ctx.db.query("users").collect();
-
-    const companies = [
-      {
-        clerkId: "client_northwest",
-        companyName: "North West",
-        name: "North West Fleet",
-        email: "northwest@mechanicssolutions.com",
-      },
-      {
-        clerkId: "client_summet",
-        companyName: "Summet Delivery CO",
-        name: "Summet Delivery CO",
-        email: "summet@mechanicssolutions.com",
-      },
-      {
-        clerkId: "client_dkst",
-        companyName: "DKST TRUCKS",
-        name: "DKST TRUCKS",
-        email: "dkst@mechanicssolutions.com",
-      },
-      {
-        clerkId: "client_hidden_arrow",
-        companyName: "HIDDEN ARROW",
-        name: "HIDDEN ARROW",
-        email: "hiddenarrow@mechanicssolutions.com",
-      },
-      {
-        clerkId: "client_pt_logistics",
-        companyName: "PT LOGISTICS",
-        name: "PT LOGISTICS",
-        email: "ptlogistics@mechanicssolutions.com",
-      },
-      {
-        clerkId: "client_alpimex",
-        companyName: "ALPIMEX",
-        name: "ALPIMEX",
-        email: "alpimex@mechanicssolutions.com",
-      },
-      {
-        clerkId: "client_purple_runn",
-        companyName: "PURPLE RUNN",
-        name: "PURPLE RUNN",
-        email: "purplerunn@mechanicssolutions.com",
-      },
-    ];
-
     let createdCount = 0;
-    for (const c of companies) {
-      const exists = allUsers.some(
-        (u) =>
-          (u.companyName ?? u.name).toLowerCase() ===
-            c.companyName.toLowerCase() ||
-          u.email.toLowerCase() === c.email.toLowerCase()
-      );
+
+    for (const c of FLEET_SEED_LIST) {
+      const targetKey = normalizeKey(c.username);
+      const companyKey = normalizeKey(c.companyName);
+
+      const exists = allUsers.some((u) => {
+        const uCompany = normalizeKey(u.companyName);
+        const uName = normalizeKey(u.name);
+        const uEmailPrefix = normalizeKey((u.email ?? "").split("@")[0]);
+        return (
+          (uCompany && (uCompany === targetKey || uCompany === companyKey)) ||
+          (uName && (uName === targetKey || uName === companyKey)) ||
+          (uEmailPrefix && uEmailPrefix === targetKey)
+        );
+      });
+
       if (!exists) {
         await ctx.db.insert("users", {
           clerkId: c.clerkId,
@@ -320,10 +375,13 @@ export const createTeamMember = mutation({
       throw new Error("Solo el administrador puede crear perfiles");
     }
 
+    const cleanLogin = normalizeKey(args.email);
     return await ctx.db.insert("users", {
       clerkId: `team_${Date.now()}`,
       name: args.name.trim(),
-      email: args.email.trim().toLowerCase(),
+      email: args.email.includes("@")
+        ? args.email.trim().toLowerCase()
+        : `${cleanLogin}@mechanicssolutions.local`,
       role: args.role,
       companyName:
         args.companyName?.trim() ||
@@ -355,19 +413,47 @@ export const getDashboardData = query({
   args: {},
   handler: async (ctx) => {
     const identity = await ctx.auth.getUserIdentity();
-    const currentUser = identity
-      ? await ctx.db
-          .query("users")
-          .withIndex("by_clerk_id", (q) => q.eq("clerkId", identity.subject))
-          .unique()
-      : null;
+    const users = await ctx.db.query("users").collect();
+
+    let currentUser = null;
+    if (identity) {
+      currentUser =
+        users.find((u) => u.clerkId === identity.subject) ?? null;
+
+      if (!currentUser) {
+        const email = (identity.email ?? "").trim().toLowerCase();
+        const cleanLogin = normalizeKey(
+          extractClerkUsername(identity as Record<string, unknown>)
+        );
+
+        currentUser =
+          users.find((u) => {
+            const cleanCompany = normalizeKey(u.companyName);
+            const cleanName = normalizeKey(u.name);
+            const cleanEmailPrefix = normalizeKey((u.email ?? "").split("@")[0]);
+            const cleanEmailFull = (u.email ?? "").trim().toLowerCase();
+
+            return (
+              (cleanLogin && cleanCompany && cleanCompany === cleanLogin) ||
+              (cleanLogin && cleanCompany && cleanCompany.includes(cleanLogin)) ||
+              (cleanLogin && cleanName && cleanName === cleanLogin) ||
+              (cleanLogin &&
+                cleanEmailPrefix &&
+                cleanEmailPrefix === cleanLogin) ||
+              (email && cleanEmailFull === email)
+            );
+          }) ?? null;
+      }
+    }
 
     const rawTrucks = await ctx.db.query("trucks").collect();
     const workOrders = await ctx.db.query("workOrders").order("desc").collect();
-    const rawRequests = await ctx.db.query("serviceRequests").order("desc").collect();
+    const rawRequests = await ctx.db
+      .query("serviceRequests")
+      .order("desc")
+      .collect();
     const rawInventory = await ctx.db.query("inventory").collect();
     const invoices = await ctx.db.query("invoices").order("desc").collect();
-    const users = await ctx.db.query("users").collect();
 
     const trucks = await Promise.all(
       rawTrucks.map(async (t) => {
@@ -457,7 +543,8 @@ export const createServiceRequest = mutation({
   },
   handler: async (ctx, args) => {
     const identity = await ctx.auth.getUserIdentity();
-    if (!identity) throw new Error("Debes iniciar sesión para enviar una solicitud");
+    if (!identity)
+      throw new Error("Debes iniciar sesión para enviar una solicitud");
 
     const user = await ctx.db
       .query("users")
@@ -494,6 +581,18 @@ export const convertRequestToOrder = mutation({
     makeModel: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
+    const identity = await ctx.auth.getUserIdentity();
+    if (!identity) throw new Error("No autenticado");
+
+    const caller = await ctx.db
+      .query("users")
+      .withIndex("by_clerk_id", (q) => q.eq("clerkId", identity.subject))
+      .unique();
+
+    if (caller?.role !== "admin") {
+      throw new Error("Solo el administrador puede convertir solicitudes del portal");
+    }
+
     const req = await ctx.db.get(args.requestId);
     if (!req) throw new Error("Solicitud no encontrada");
 
@@ -574,6 +673,14 @@ export const saveTechnicalSheet = mutation({
     ),
   },
   handler: async (ctx, args) => {
+    const identity = await ctx.auth.getUserIdentity();
+    const caller = identity
+      ? await ctx.db
+          .query("users")
+          .withIndex("by_clerk_id", (q) => q.eq("clerkId", identity.subject))
+          .unique()
+      : null;
+
     const truckUpdates: Record<string, unknown> = {
       year: args.year,
       engine: args.engine,
@@ -590,10 +697,16 @@ export const saveTechnicalSheet = mutation({
     const existingOrder = await ctx.db.get(args.orderId);
     const prevReport = existingOrder?.technicalReport;
 
+    // Solo el administrador puede establecer o modificar precios/valores
+    const authorizedCost =
+      caller?.role === "admin"
+        ? args.totalCost
+        : existingOrder?.totalCost ?? 150;
+
     await ctx.db.patch(args.orderId, {
       faultCode: args.faultCode,
       status: args.status,
-      totalCost: args.totalCost,
+      totalCost: authorizedCost,
       technicalReport: {
         mechanicName: args.mechanicName,
         mileageAtCheck: args.mileage,
@@ -696,6 +809,18 @@ export const createCompanyInvoice = mutation({
     notes: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
+    const identity = await ctx.auth.getUserIdentity();
+    if (!identity) throw new Error("No autenticado");
+
+    const caller = await ctx.db
+      .query("users")
+      .withIndex("by_clerk_id", (q) => q.eq("clerkId", identity.subject))
+      .unique();
+
+    if (caller?.role !== "admin") {
+      throw new Error("Solo el administrador puede generar facturas");
+    }
+
     const client = await ctx.db.get(args.clientId);
     if (!client) throw new Error("Cliente no encontrado");
 
@@ -705,7 +830,9 @@ export const createCompanyInvoice = mutation({
     );
 
     if (unbilledOrders.length === 0) {
-      throw new Error("Esta compañía no tiene órdenes pendientes por facturar.");
+      throw new Error(
+        "Esta compañía no tiene órdenes pendientes por facturar."
+      );
     }
 
     const itemsSummary = await Promise.all(
@@ -759,6 +886,18 @@ export const markInvoicePaid = mutation({
     invoiceId: v.id("invoices"),
   },
   handler: async (ctx, args) => {
+    const identity = await ctx.auth.getUserIdentity();
+    if (!identity) throw new Error("No autenticado");
+
+    const caller = await ctx.db
+      .query("users")
+      .withIndex("by_clerk_id", (q) => q.eq("clerkId", identity.subject))
+      .unique();
+
+    if (caller?.role !== "admin") {
+      throw new Error("Solo el administrador puede marcar facturas como pagadas");
+    }
+
     await ctx.db.patch(args.invoiceId, {
       status: "Pagada",
       paidAt: new Date().toLocaleDateString("es-US", {
@@ -782,6 +921,14 @@ export const addInventoryPart = mutation({
     photoStorageId: v.optional(v.id("_storage")),
   },
   handler: async (ctx, args) => {
+    const identity = await ctx.auth.getUserIdentity();
+    const caller = identity
+      ? await ctx.db
+          .query("users")
+          .withIndex("by_clerk_id", (q) => q.eq("clerkId", identity.subject))
+          .unique()
+      : null;
+
     return await ctx.db.insert("inventory", {
       sku: args.sku.trim().toUpperCase(),
       partName: args.partName.trim(),
@@ -789,7 +936,7 @@ export const addInventoryPart = mutation({
       compatibleVehicle: args.compatibleVehicle.trim(),
       stockQty: args.stockQty,
       minAlert: args.minAlert,
-      unitPrice: args.unitPrice,
+      unitPrice: caller?.role === "admin" ? args.unitPrice : 0,
       photoStorageId: args.photoStorageId,
     });
   },
@@ -799,13 +946,26 @@ export const updateInventoryPart = mutation({
   args: {
     inventoryId: v.id("inventory"),
     addQty: v.optional(v.number()),
+    unitPrice: v.optional(v.number()),
     photoStorageId: v.optional(v.id("_storage")),
   },
   handler: async (ctx, args) => {
+    const identity = await ctx.auth.getUserIdentity();
+    const caller = identity
+      ? await ctx.db
+          .query("users")
+          .withIndex("by_clerk_id", (q) => q.eq("clerkId", identity.subject))
+          .unique()
+      : null;
+
     const part = await ctx.db.get(args.inventoryId);
     if (!part) throw new Error("Pieza no encontrada");
+
     await ctx.db.patch(args.inventoryId, {
       ...(args.addQty ? { stockQty: part.stockQty + args.addQty } : {}),
+      ...(caller?.role === "admin" && args.unitPrice !== undefined
+        ? { unitPrice: args.unitPrice }
+        : {}),
       ...(args.photoStorageId ? { photoStorageId: args.photoStorageId } : {}),
     });
   },
@@ -823,7 +983,9 @@ export const consumePart = mutation({
     if (!part || !order) throw new Error("Repuesto u orden no válida");
     if (part.stockQty < args.quantity) throw new Error("Stock insuficiente");
 
-    await ctx.db.patch(args.inventoryId, { stockQty: part.stockQty - args.quantity });
+    await ctx.db.patch(args.inventoryId, {
+      stockQty: part.stockQty - args.quantity,
+    });
     await ctx.db.insert("orderParts", {
       workOrderId: args.workOrderId,
       inventoryId: args.inventoryId,
