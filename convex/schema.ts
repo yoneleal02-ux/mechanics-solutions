@@ -1,127 +1,216 @@
-import { defineSchema, defineTable } from "convex/server";
 import { v } from "convex/values";
+import { mutation, query } from "./_generated/server";
 
-export default defineSchema({
-  users: defineTable({
+const roleValidator = v.union(
+  v.literal("admin"),
+  v.literal("mechanic"),
+  v.literal("client")
+);
+
+export const getCurrentUser = query({
+  args: { clerkId: v.string() },
+  handler: async (ctx, args) => {
+    if (!args.clerkId) return null;
+    return await ctx.db
+      .query("users")
+      .withIndex("by_clerk_id", (q) => q.eq("clerkId", args.clerkId))
+      .unique();
+  },
+});
+
+export const listUsers = query({
+  args: {},
+  handler: async (ctx) => {
+    return await ctx.db.query("users").collect();
+  },
+});
+
+// Sincroniza usuario desde Clerk:
+// - Primer usuario de una BD vacía => "admin"
+// - Nuevos usuarios posteriores => "client" (hasta que un "admin" lo actualice)
+export const upsertUserFromClerk = mutation({
+  args: {
     clerkId: v.string(),
     name: v.string(),
     email: v.string(),
-    role: v.union(v.literal("admin"), v.literal("mechanic"), v.literal("client")),
     companyName: v.optional(v.string()),
-  }).index("by_clerk_id", ["clerkId"]),
+  },
+  handler: async (ctx, args) => {
+    const existing = await ctx.db
+      .query("users")
+      .withIndex("by_clerk_id", (q) => q.eq("clerkId", args.clerkId))
+      .unique();
 
-  trucks: defineTable({
-    unitNumber: v.string(),
-    makeModel: v.string(),
-    year: v.optional(v.string()),
-    engine: v.optional(v.string()),
-    mileage: v.optional(v.string()),
-    vin: v.string(),
-    plate: v.string(),
-    ownerId: v.id("users"),
-    photoStorageId: v.optional(v.id("_storage")),
-    photoUrl: v.optional(v.string()),
-    location: v.union(
-      v.literal("En Ruta"),
-      v.literal("Patio P-01"),
-      v.literal("Patio P-02"),
-      v.literal("Patio P-03"),
-      v.literal("Patio P-04"),
-      v.literal("Bahía 01"),
-      v.literal("Bahía 02"),
-      v.literal("Bahía 03"),
-      v.literal("Bahía 04")
-    ),
-  }).index("by_unit", ["unitNumber"]),
+    if (existing) {
+      await ctx.db.patch(existing._id, {
+        name: args.name,
+        email: args.email,
+        ...(args.companyName !== undefined ? { companyName: args.companyName } : {}),
+      });
+      return existing._id;
+    }
 
-  serviceRequests: defineTable({
-    requestCode: v.string(),
-    clientId: v.id("users"),
-    truckNumber: v.string(),
-    location: v.string(),
-    faultDescription: v.string(),
-    status: v.union(
-      v.literal("Solicitud Nueva"),
-      v.literal("Convertida a Orden"),
-      v.literal("Cancelada")
-    ),
-    assignedMechanic: v.optional(v.id("users")),
-    truckId: v.optional(v.id("trucks")),
-    workOrderId: v.optional(v.id("workOrders")),
-    createdAt: v.string(),
-  }),
+    const allUsers = await ctx.db.query("users").collect();
+    const defaultRole = allUsers.length === 0 ? "admin" : "client";
 
-  workOrders: defineTable({
-    orderCode: v.string(),
-    truckId: v.id("trucks"),
-    clientId: v.id("users"),
-    serviceRequestId: v.optional(v.id("serviceRequests")),
-    assignedMechanics: v.array(v.id("users")),
-    status: v.union(
-      v.literal("Solicitud Nueva"),
-      v.literal("En Diagnóstico"),
-      v.literal("En Servicio"),
-      v.literal("Esperando Piezas"),
-      v.literal("Listo")
-    ),
-    faultDescription: v.string(),
-    faultCode: v.optional(v.string()),
-    technicalReport: v.optional(
-      v.object({
-        mechanicName: v.string(),
-        mileageAtCheck: v.string(),
-        symptoms: v.string(),
-        rootCause: v.string(),
-        recommendedParts: v.string(),
-        scannerNotes: v.optional(v.string()),
-        evidenceStorageId: v.optional(v.id("_storage")),
-        damagedPartStorageId: v.optional(v.id("_storage")),
-        newPartStorageId: v.optional(v.id("_storage")),
-        publishedToClient: v.boolean(),
-        updatedAt: v.string(),
-      })
-    ),
-    laborCost: v.number(),
-    totalCost: v.number(),
-    invoicedId: v.optional(v.id("invoices")),
-  }),
+    return await ctx.db.insert("users", {
+      clerkId: args.clerkId,
+      name: args.name,
+      email: args.email,
+      role: defaultRole,
+      companyName: args.companyName,
+    });
+  },
+});
 
-  invoices: defineTable({
-    invoiceNumber: v.string(),
-    clientId: v.id("users"),
-    companyName: v.string(),
-    orderIds: v.array(v.id("workOrders")),
-    itemsSummary: v.array(
-      v.object({
-        orderCode: v.string(),
-        unitNumber: v.string(),
-        description: v.string(),
-        mechanicName: v.string(),
-        amount: v.number(),
-      })
-    ),
-    totalAmount: v.number(),
-    status: v.union(v.literal("Pendiente de Cobro"), v.literal("Pagada")),
-    notes: v.optional(v.string()),
-    createdAt: v.string(),
-    paidAt: v.optional(v.string()),
-  }),
+// Permite al administrador crear un perfil directamente en Convex (antes o después de su login en Clerk)
+export const createManagedProfile = mutation({
+  args: {
+    clerkId: v.string(),
+    name: v.string(),
+    email: v.string(),
+    role: roleValidator,
+    companyName: v.optional(v.string()),
+  },
+  handler: async (ctx, args) => {
+    const existing = await ctx.db
+      .query("users")
+      .withIndex("by_clerk_id", (q) => q.eq("clerkId", args.clerkId))
+      .unique();
 
-  inventory: defineTable({
-    sku: v.string(),
-    partName: v.string(),
-    category: v.string(),
-    compatibleVehicle: v.optional(v.string()),
-    photoStorageId: v.optional(v.id("_storage")),
-    stockQty: v.number(),
-    minAlert: v.number(),
-    unitPrice: v.number(),
-  }),
+    if (existing) {
+      await ctx.db.patch(existing._id, {
+        name: args.name,
+        email: args.email,
+        role: args.role,
+        companyName: args.companyName,
+      });
+      return existing._id;
+    }
 
-  orderParts: defineTable({
-    workOrderId: v.id("workOrders"),
-    inventoryId: v.id("inventory"),
-    quantityUsed: v.number(),
-    priceAtMoment: v.number(),
-  }),
+    return await ctx.db.insert("users", {
+      clerkId: args.clerkId,
+      name: args.name,
+      email: args.email,
+      role: args.role,
+      companyName: args.companyName,
+    });
+  },
+});
+
+// Cambia el rol ("admin" | "mechanic" | "client") y/o compañía de un usuario existente
+export const setUserRoleAndCompany = mutation({
+  args: {
+    userId: v.id("users"),
+    role: roleValidator,
+    companyName: v.optional(v.string()),
+  },
+  handler: async (ctx, args) => {
+    await ctx.db.patch(args.userId, {
+      role: args.role,
+      companyName: args.companyName,
+    });
+    return args.userId;
+  },
+});
+
+// Precarga de una sola vez los perfiles de mecánicos (Marvin, Jorjand) y las 7 flotas cliente
+export const seedFleetProfiles = mutation({
+  args: {},
+  handler: async (ctx) => {
+    const presets: Array<{
+      clerkId: string;
+      name: string;
+      email: string;
+      role: "admin" | "mechanic" | "client";
+      companyName?: string;
+    }> = [
+      {
+        clerkId: "mech_marvin",
+        name: "Marvin",
+        email: "marvin@purplemechanics.local",
+        role: "mechanic",
+        companyName: "Purple Mechanics",
+      },
+      {
+        clerkId: "mech_jorjand",
+        name: "Jorjand",
+        email: "jorjand@purplemechanics.local",
+        role: "mechanic",
+        companyName: "Purple Mechanics",
+      },
+      {
+        clerkId: "client_north_west",
+        name: "North West Fleet",
+        email: "fleet@northwest.local",
+        role: "client",
+        companyName: "North West",
+      },
+      {
+        clerkId: "client_summet_delivery",
+        name: "Summet Delivery CO",
+        email: "fleet@summetdelivery.local",
+        role: "client",
+        companyName: "Summet Delivery CO",
+      },
+      {
+        clerkId: "client_dkst_trucks",
+        name: "DKST TRUCKS",
+        email: "fleet@dksttrucks.local",
+        role: "client",
+        companyName: "DKST TRUCKS",
+      },
+      {
+        clerkId: "client_hidden_arrow",
+        name: "HIDDEN ARROW",
+        email: "fleet@hiddenarrow.local",
+        role: "client",
+        companyName: "HIDDEN ARROW",
+      },
+      {
+        clerkId: "client_pt_logistics",
+        name: "PT LOGISTICS",
+        email: "fleet@ptlogistics.local",
+        role: "client",
+        companyName: "PT LOGISTICS",
+      },
+      {
+        clerkId: "client_alpimex",
+        name: "ALPIMEX",
+        email: "fleet@alpimex.local",
+        role: "client",
+        companyName: "ALPIMEX",
+      },
+      {
+        clerkId: "client_purple_runn",
+        name: "PURPLE RUNN",
+        email: "fleet@purplerunn.local",
+        role: "client",
+        companyName: "PURPLE RUNN",
+      },
+    ];
+
+    let createdOrUpdated = 0;
+
+    for (const profile of presets) {
+      const existing = await ctx.db
+        .query("users")
+        .withIndex("by_clerk_id", (q) => q.eq("clerkId", profile.clerkId))
+        .unique();
+
+      if (existing) {
+        await ctx.db.patch(existing._id, {
+          name: profile.name,
+          email: profile.email,
+          role: profile.role,
+          companyName: profile.companyName,
+        });
+      } else {
+        await ctx.db.insert("users", profile);
+      }
+      createdOrUpdated++;
+    }
+
+    return { count: createdOrUpdated };
+  },
 });
