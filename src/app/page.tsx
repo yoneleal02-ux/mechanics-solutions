@@ -139,6 +139,7 @@ function MechanicsSolutionsDashboard() {
 
   const resetWorkshop = useMutation(api.shop.resetWorkshopData);
   const seedTeam = useMutation(api.shop.seedTeamProfiles);
+  const seedClients = useMutation(api.shop.seedClientCompanies);
   const createTeamMember = useMutation(api.shop.createTeamMember);
   const moveTruck = useMutation(api.shop.moveTruckLocation);
   const updateTruckPhoto = useMutation(api.shop.updateTruckPhoto);
@@ -171,13 +172,25 @@ function MechanicsSolutionsDashboard() {
   const [clientFaultDesc, setClientFaultDesc] = useState("");
   const [sendingClientReq, setSendingClientReq] = useState(false);
 
-  // Crear cliente o miembro de equipo
+  // Crear cliente o miembro de equipo en Convex
   const [newMemberName, setNewMemberName] = useState("");
   const [newMemberCompany, setNewMemberCompany] = useState("");
   const [newMemberEmail, setNewMemberEmail] = useState("");
   const [newMemberRole, setNewMemberRole] = useState<
     "admin" | "mechanic" | "client"
   >("mechanic");
+
+  // Crear acceso completo con Usuario + Contraseña + Rol vía /api/admin/create-user
+  const [credName, setCredName] = useState("");
+  const [credUsername, setCredUsername] = useState("");
+  const [credPassword, setCredPassword] = useState("");
+  const [credEmail, setCredEmail] = useState("");
+  const [credCompany, setCredCompany] = useState("");
+  const [credRole, setCredRole] = useState<"admin" | "mechanic" | "client">(
+    "mechanic"
+  );
+  const [creatingCredential, setCreatingCredential] = useState(false);
+  const [adminStatusMsg, setAdminStatusMsg] = useState<string | null>(null);
 
   // Facturación
   const [invoiceClientId, setInvoiceClientId] = useState("");
@@ -231,6 +244,51 @@ function MechanicsSolutionsDashboard() {
   const [selectedMechForReq, setSelectedMechForReq] = useState<
     Record<string, string>
   >({});
+
+  const handleCreateCredentialAccess = async (
+    e: React.FormEvent<HTMLFormElement>
+  ) => {
+    e.preventDefault();
+    if (!credName.trim() || !credUsername.trim() || !credPassword.trim()) {
+      return;
+    }
+    setCreatingCredential(true);
+    setAdminStatusMsg(null);
+    try {
+      const res = await fetch("/api/admin/create-user", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: credName,
+          username: credUsername,
+          password: credPassword,
+          email: credEmail,
+          role: credRole,
+          companyName: credCompany,
+        }),
+      });
+      const result = await res.json();
+      if (!res.ok) {
+        throw new Error(result.error || "No se pudo crear el acceso.");
+      }
+      setAdminStatusMsg(
+        `Acceso creado: usuario @${result.username} con rol ${String(
+          result.role
+        ).toUpperCase()}.`
+      );
+      setCredName("");
+      setCredUsername("");
+      setCredPassword("");
+      setCredEmail("");
+      setCredCompany("");
+    } catch (err) {
+      setAdminStatusMsg(
+        err instanceof Error ? err.message : "Error creando credenciales."
+      );
+    } finally {
+      setCreatingCredential(false);
+    }
+  };
 
   const openTechModal = (
     order: NonNullable<typeof data>["workOrders"][number]
@@ -592,7 +650,7 @@ function MechanicsSolutionsDashboard() {
       ? `Bienvenido, ${data.currentUser.companyName || data.currentUser.name}`
       : "Portal del cliente",
     adminClients: "Compañías y Clientes",
-    adminMechanics: "Equipo de mecánicos y roles",
+    adminMechanics: "Equipo, usuarios y roles",
     adminReports: "Facturación y Reportes",
     adminSettings: "Configuración del sistema",
   };
@@ -677,7 +735,7 @@ function MechanicsSolutionsDashboard() {
                 }`}
               >
                 <ShieldCheck className="w-5 h-5" />
-                Mecánicos
+                Mecánicos y Roles
                 <span className="ml-auto text-[10px] bg-slate-700 text-white px-2 py-0.5 rounded">
                   {data.mechanics.length}
                 </span>
@@ -2078,7 +2136,6 @@ function MechanicsSolutionsDashboard() {
                                 </p>
                               )}
 
-                              {/* Comparativa visual Pieza Dañada vs Pieza Nueva */}
                               {(order.damagedPartUrl ||
                                 order.newPartUrl ||
                                 order.evidencePhotoUrl) && (
@@ -2172,16 +2229,30 @@ function MechanicsSolutionsDashboard() {
           {/* ADMIN: CLIENTES (CREAR ACCESOS DE COMPAÑÍAS CLIENTES) */}
           {effectiveTab === "adminClients" && !isClient && (
             <section className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm space-y-6">
-              <div>
-                <h3 className="font-black text-lg">
-                  Compañías Clientes y Accesos al Portal
-                </h3>
-                <p className="text-xs text-slate-500 mt-1">
-                  Registra aquí el correo de cada compañía cliente y créale su
-                  usuario y contraseña en Clerk (Users → Create user) con ese
-                  mismo correo. Al entrar, solo verá su panel para reportar
-                  camiones.
-                </p>
+              <div className="flex flex-wrap justify-between items-center gap-4">
+                <div>
+                  <h3 className="font-black text-lg">
+                    Compañías Clientes y Accesos al Portal
+                  </h3>
+                  <p className="text-xs text-slate-500 mt-1">
+                    Registra las 7 compañías contratistas de una vez o da de alta
+                    clientes individuales con su usuario y contraseña desde la
+                    pestaña de Mecánicos y Roles.
+                  </p>
+                </div>
+
+                {isAdmin && (
+                  <button
+                    onClick={async () => {
+                      const res = await seedClients();
+                      alert(res);
+                    }}
+                    className="flex items-center gap-2 bg-emerald-600 hover:bg-emerald-700 text-white px-4 py-2.5 rounded-xl text-xs font-bold shadow transition"
+                  >
+                    <Users className="w-4 h-4" />
+                    Precargar las 7 compañías
+                  </button>
+                )}
               </div>
 
               {isAdmin && (
@@ -2198,9 +2269,7 @@ function MechanicsSolutionsDashboard() {
                     setNewMemberName("");
                     setNewMemberCompany("");
                     setNewMemberEmail("");
-                    alert(
-                      "Cliente registrado. Crea ahora su usuario y contraseña en Clerk con ese correo."
-                    );
+                    alert("Cliente registrado.");
                   }}
                   className="grid grid-cols-1 sm:grid-cols-4 gap-3 bg-slate-50 p-4 rounded-xl border border-slate-200"
                 >
@@ -2287,36 +2356,127 @@ function MechanicsSolutionsDashboard() {
             </section>
           )}
 
-          {/* ADMIN: MECÁNICOS Y ROLES */}
+          {/* ADMIN: MECÁNICOS, CREACIÓN CON USUARIO + CONTRASEÑA Y ASIGNACIÓN DE ROLES */}
           {effectiveTab === "adminMechanics" && !isClient && (
             <section className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm space-y-6">
               <div className="flex flex-wrap justify-between items-center gap-4">
                 <div>
                   <h3 className="font-black text-lg">
-                    Equipo Técnico y Perfiles Administrativos
+                    Equipo Técnico, Credenciales y Asignación de Roles
                   </h3>
                   <p className="text-xs text-slate-500">
-                    Administradores (Rolando L, Daham Blom) y Mecánicos (Marvin,
-                    Jorjand).
+                    Crea usuarios con contraseña directa, precarga el equipo o
+                    asigna el rol de Administrador, Mecánico o Cliente.
                   </p>
                 </div>
 
                 {isAdmin && (
-                  <button
-                    onClick={async () => {
-                      await seedTeam();
-                      alert(
-                        "Perfiles creados: Rolando L (Admin), Daham Blom (Admin), Marvin (Mecánico) y Jorjand (Mecánico)."
-                      );
-                    }}
-                    className="flex items-center gap-2 bg-blue-600 hover:bg-blue-700 text-white px-4 py-2.5 rounded-xl text-xs font-bold shadow transition"
-                  >
-                    <ShieldCheck className="w-4 h-4" />
-                    Crear equipo base (Rolando, Daham, Marvin, Jorjand)
-                  </button>
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      onClick={async () => {
+                        await seedTeam();
+                        setAdminStatusMsg(
+                          "Perfiles base cargados: Rolando L, Daham Blom, Marvin y Jorjand."
+                        );
+                      }}
+                      className="flex items-center gap-2 bg-blue-600 hover:bg-blue-700 text-white px-4 py-2.5 rounded-xl text-xs font-bold shadow transition"
+                    >
+                      <ShieldCheck className="w-4 h-4" />
+                      Crear equipo base
+                    </button>
+
+                    <button
+                      onClick={async () => {
+                        const res = await seedClients();
+                        setAdminStatusMsg(res);
+                      }}
+                      className="flex items-center gap-2 bg-emerald-600 hover:bg-emerald-700 text-white px-4 py-2.5 rounded-xl text-xs font-bold shadow transition"
+                    >
+                      <Users className="w-4 h-4" />
+                      Precargar 7 flotas
+                    </button>
+                  </div>
                 )}
               </div>
 
+              {adminStatusMsg && (
+                <div className="bg-blue-50 border border-blue-200 text-blue-900 rounded-xl px-4 py-3 text-xs font-bold">
+                  {adminStatusMsg}
+                </div>
+              )}
+
+              {/* Crear usuario real con Usuario + Contraseña + Rol */}
+              {isAdmin && (
+                <form
+                  onSubmit={handleCreateCredentialAccess}
+                  className="bg-slate-50 p-4 rounded-xl border border-slate-200 space-y-3"
+                >
+                  <p className="text-xs font-black uppercase tracking-wider text-slate-700">
+                    Crear acceso con Usuario y Contraseña
+                  </p>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <input
+                      required
+                      value={credName}
+                      onChange={(e) => setCredName(e.target.value)}
+                      placeholder="Nombre o Compañía (Ej. North West)"
+                      className="bg-white border border-slate-200 rounded-lg px-3 py-2.5 text-xs"
+                    />
+                    <input
+                      required
+                      value={credUsername}
+                      onChange={(e) => setCredUsername(e.target.value)}
+                      placeholder="Usuario (Ej. northwest o jorjand)"
+                      className="bg-white border border-slate-200 rounded-lg px-3 py-2.5 text-xs"
+                    />
+                    <input
+                      required
+                      type="password"
+                      value={credPassword}
+                      onChange={(e) => setCredPassword(e.target.value)}
+                      placeholder="Contraseña inicial"
+                      className="bg-white border border-slate-200 rounded-lg px-3 py-2.5 text-xs"
+                    />
+                    <input
+                      type="email"
+                      value={credEmail}
+                      onChange={(e) => setCredEmail(e.target.value)}
+                      placeholder="Correo (opcional)"
+                      className="bg-white border border-slate-200 rounded-lg px-3 py-2.5 text-xs"
+                    />
+                    <input
+                      value={credCompany}
+                      onChange={(e) => setCredCompany(e.target.value)}
+                      placeholder="Compañía (opcional)"
+                      className="bg-white border border-slate-200 rounded-lg px-3 py-2.5 text-xs"
+                    />
+                    <div className="flex gap-2">
+                      <select
+                        value={credRole}
+                        onChange={(e) =>
+                          setCredRole(
+                            e.target.value as "admin" | "mechanic" | "client"
+                          )
+                        }
+                        className="flex-1 bg-white border border-slate-200 rounded-lg px-3 py-2.5 text-xs font-bold"
+                      >
+                        <option value="mechanic">Mecánico</option>
+                        <option value="client">Cliente</option>
+                        <option value="admin">Administrador</option>
+                      </select>
+                      <button
+                        type="submit"
+                        disabled={creatingCredential}
+                        className="bg-blue-600 hover:bg-blue-700 disabled:bg-slate-300 text-white rounded-lg px-4 py-2.5 text-xs font-bold whitespace-nowrap"
+                      >
+                        {creatingCredential ? "Creando..." : "+ Crear Acceso"}
+                      </button>
+                    </div>
+                  </div>
+                </form>
+              )}
+
+              {/* Registrar perfil rápido en Convex */}
               {isAdmin && (
                 <form
                   onSubmit={async (e) => {
@@ -2330,6 +2490,7 @@ function MechanicsSolutionsDashboard() {
                     setNewMemberName("");
                     setNewMemberEmail("");
                     setNewMemberRole("mechanic");
+                    setAdminStatusMsg("Perfil agregado en el taller.");
                   }}
                   className="grid grid-cols-1 sm:grid-cols-4 gap-3 bg-slate-50 p-4 rounded-xl border border-slate-200"
                 >
@@ -2376,8 +2537,9 @@ function MechanicsSolutionsDashboard() {
                     <tr>
                       <th className="p-4">Usuario</th>
                       <th className="p-4">Correo</th>
+                      <th className="p-4">Compañía</th>
                       <th className="p-4">Rol Actual</th>
-                      {isAdmin && <th className="p-4">Cambiar Rol</th>}
+                      {isAdmin && <th className="p-4">Asignar Rol</th>}
                     </tr>
                   </thead>
                   <tbody>
@@ -2385,6 +2547,9 @@ function MechanicsSolutionsDashboard() {
                       <tr key={u._id} className="border-t border-slate-100">
                         <td className="p-4 font-bold">{u.name}</td>
                         <td className="p-4 text-slate-600">{u.email}</td>
+                        <td className="p-4 text-slate-700">
+                          {u.companyName || "—"}
+                        </td>
                         <td className="p-4">
                           <span
                             className={`px-3 py-1 rounded-full text-xs font-bold uppercase ${
@@ -2406,15 +2571,23 @@ function MechanicsSolutionsDashboard() {
                           <td className="p-4">
                             <select
                               value={u.role}
-                              onChange={(e) =>
-                                updateUserRole({
+                              onChange={async (e) => {
+                                const nextRole = e.target.value as
+                                  | "admin"
+                                  | "mechanic"
+                                  | "client";
+                                await updateUserRole({
                                   userId: u._id,
-                                  role: e.target.value as
-                                    | "admin"
-                                    | "mechanic"
-                                    | "client",
-                                })
-                              }
+                                  role: nextRole,
+                                  companyName:
+                                    nextRole === "client"
+                                      ? u.companyName || u.name
+                                      : "Purple Mechanics LLC",
+                                });
+                                setAdminStatusMsg(
+                                  `Rol de ${u.name} actualizado a ${nextRole.toUpperCase()}.`
+                                );
+                              }}
                               className="bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 text-xs font-bold"
                             >
                               <option value="admin">Administrador</option>
@@ -3033,11 +3206,10 @@ function MechanicsSolutionsDashboard() {
               </button>
             </div>
 
-            {/* 3 Fotos clave: Camión, Pieza Dañada y Pieza Nueva */}
             <div className="grid grid-cols-1 md:grid-cols-3 gap-3 bg-slate-50 p-4 rounded-xl border border-slate-200">
               <div>
                 <label className="text-xs font-bold text-slate-800 block mb-1.5">
-                  1. Foto del Camión
+1. Foto del Camión
                 </label>
                 <input
                   type="file"
@@ -3051,7 +3223,7 @@ function MechanicsSolutionsDashboard() {
 
               <div>
                 <label className="text-xs font-bold text-red-600 block mb-1.5">
-                  2. Foto Pieza Dañada (Antes)
+2. Foto Pieza Dañada (Antes)
                 </label>
                 <input
                   type="file"
@@ -3065,7 +3237,7 @@ function MechanicsSolutionsDashboard() {
 
               <div>
                 <label className="text-xs font-bold text-emerald-600 block mb-1.5">
-                  3. Foto Pieza Nueva (Después)
+3. Foto Pieza Nueva (Después)
                 </label>
                 <input
                   type="file"

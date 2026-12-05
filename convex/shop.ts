@@ -7,7 +7,6 @@ const roleValidator = v.union(
   v.literal("client")
 );
 
-// 1. Sincronizar usuario autenticado de Clerk (por Username o Email) con Convex
 export const syncCurrentUser = mutation({
   args: {},
   handler: async (ctx) => {
@@ -34,7 +33,6 @@ export const syncCurrentUser = mutation({
     const cleanLogin = username.toLowerCase().replace(/[^a-z0-9]/g, "");
     const allUsers = await ctx.db.query("users").collect();
 
-    // Vincular con la compañía o miembro pre-creado comparando el username o email
     const matchedUser = allUsers.find((u) => {
       const cleanCompany = (u.companyName ?? u.name)
         .toLowerCase()
@@ -55,8 +53,6 @@ export const syncCurrentUser = mutation({
       return await ctx.db.get(matchedUser._id);
     }
 
-    // Solo el primer usuario en una BD vacía o el dueño (Rolando) recibe "admin".
-    // Cualquier usuario nuevo posterior entra como "client" hasta que un admin le asigne "mechanic" o "admin".
     const hasAnyAdmin = allUsers.some(
       (u) => u.role === "admin" && !u.clerkId.startsWith("team_")
     );
@@ -78,7 +74,42 @@ export const syncCurrentUser = mutation({
   },
 });
 
-// Cambiar rol, correo o compañía de un usuario (Solo Admin)
+export const registerProvisionedUser = mutation({
+  args: {
+    clerkId: v.string(),
+    name: v.string(),
+    email: v.string(),
+    role: roleValidator,
+    companyName: v.optional(v.string()),
+  },
+  handler: async (ctx, args) => {
+    const existing = await ctx.db
+      .query("users")
+      .withIndex("by_clerk_id", (q) => q.eq("clerkId", args.clerkId))
+      .unique();
+
+    if (existing) {
+      await ctx.db.patch(existing._id, {
+        name: args.name.trim(),
+        email: args.email.trim().toLowerCase(),
+        role: args.role,
+        companyName: args.companyName?.trim(),
+      });
+      return existing._id;
+    }
+
+    return await ctx.db.insert("users", {
+      clerkId: args.clerkId,
+      name: args.name.trim(),
+      email: args.email.trim().toLowerCase(),
+      role: args.role,
+      companyName:
+        args.companyName?.trim() ||
+        (args.role === "client" ? args.name.trim() : "Purple Mechanics LLC"),
+    });
+  },
+});
+
 export const updateUserRole = mutation({
   args: {
     userId: v.id("users"),
@@ -111,7 +142,6 @@ export const updateUserRole = mutation({
   },
 });
 
-// Crear las 7 compañías clientes en un solo paso (Solo Admin)
 export const seedClientCompanies = mutation({
   args: {},
   handler: async (ctx) => {
@@ -198,7 +228,6 @@ export const seedClientCompanies = mutation({
   },
 });
 
-// Crear los perfiles base del equipo (Admins: Rolando L, Daham Blom | Mecánicos: Marvin, Jorjand)
 export const seedTeamProfiles = mutation({
   args: {},
   handler: async (ctx) => {
@@ -215,7 +244,9 @@ export const seedTeamProfiles = mutation({
     if (caller && caller.role !== "admin" && allUsers.length > 0) {
       const hasAdmin = allUsers.some((u) => u.role === "admin");
       if (hasAdmin) {
-        throw new Error("Solo el administrador puede inicializar perfiles del equipo");
+        throw new Error(
+          "Solo el administrador puede inicializar perfiles del equipo"
+        );
       }
     }
 
@@ -269,7 +300,6 @@ export const seedTeamProfiles = mutation({
   },
 });
 
-// Crear un perfil manualmente (Cliente, Mecánico o Admin) - Solo Admin
 export const createTeamMember = mutation({
   args: {
     name: v.string(),
