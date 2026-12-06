@@ -1,13 +1,8 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery } from "convex/react";
-import {
-  Show,
-  SignInButton,
-  UserButton,
-  useUser,
-} from "@clerk/nextjs";
+import { Show, SignInButton, UserButton, useUser } from "@clerk/nextjs";
 import { api } from "../../convex/_generated/api";
 import { Id } from "../../convex/_generated/dataModel";
 import {
@@ -87,7 +82,8 @@ const FLEET_USERNAMES: Record<string, string> = {
   northwest: "NORTH WEST",
 };
 
-const normalizeId = (value?: string | null) => (value ?? "").trim().toLowerCase();
+const normalizeId = (value?: string | null) =>
+  (value ?? "").trim().toLowerCase();
 
 const money = (value: number) =>
   new Intl.NumberFormat("en-US", {
@@ -171,6 +167,9 @@ function MechanicsSolutionsDashboard() {
   const [activeTab, setActiveTab] = useState<TabType>("dashboard");
   const [search, setSearch] = useState("");
   const [mobileMenu, setMobileMenu] = useState(false);
+  const [selectedClientTruckId, setSelectedClientTruckId] = useState<
+    string | null
+  >(null);
 
   const [showNewOrder, setShowNewOrder] = useState(false);
   const [selectedTruck, setSelectedTruck] = useState("");
@@ -178,21 +177,15 @@ function MechanicsSolutionsDashboard() {
   const [faultCode, setFaultCode] = useState("");
   const [creatingOrder, setCreatingOrder] = useState(false);
 
-  // Formulario directo del cliente
   const [clientTruckNum, setClientTruckNum] = useState("");
   const [clientTruckLoc, setClientTruckLoc] = useState("");
   const [clientFaultDesc, setClientFaultDesc] = useState("");
   const [sendingClientReq, setSendingClientReq] = useState(false);
 
-  // Crear cliente o miembro de equipo en Convex
   const [newMemberName, setNewMemberName] = useState("");
   const [newMemberCompany, setNewMemberCompany] = useState("");
   const [newMemberEmail, setNewMemberEmail] = useState("");
-  const [newMemberRole, setNewMemberRole] = useState<
-    "admin" | "mechanic" | "client"
-  >("mechanic");
 
-  // Crear acceso completo con Usuario + Contraseña + Rol vía /api/admin/create-user
   const [credName, setCredName] = useState("");
   const [credUsername, setCredUsername] = useState("");
   const [credPassword, setCredPassword] = useState("");
@@ -204,12 +197,10 @@ function MechanicsSolutionsDashboard() {
   const [creatingCredential, setCreatingCredential] = useState(false);
   const [adminStatusMsg, setAdminStatusMsg] = useState<string | null>(null);
 
-  // Facturación
   const [invoiceClientId, setInvoiceClientId] = useState("");
   const [invoiceNotes, setInvoiceNotes] = useState("");
   const [creatingInvoice, setCreatingInvoice] = useState(false);
 
-  // Nueva pieza inventario
   const [showNewPart, setShowNewPart] = useState(false);
   const [partSku, setPartSku] = useState("");
   const [partName, setPartName] = useState("");
@@ -221,7 +212,6 @@ function MechanicsSolutionsDashboard() {
   const [partPhotoFile, setPartPhotoFile] = useState<File | null>(null);
   const [savingPart, setSavingPart] = useState(false);
 
-  // Modal Ficha Técnica + Fotos Antes/Después
   const [editingOrder, setEditingOrder] = useState<
     NonNullable<typeof data>["workOrders"][number] | null
   >(null);
@@ -245,6 +235,19 @@ function MechanicsSolutionsDashboard() {
   const [truckPhotoFile, setTruckPhotoFile] = useState<File | null>(null);
   const [damagedPartFile, setDamagedPartFile] = useState<File | null>(null);
   const [newPartFile, setNewPartFile] = useState<File | null>(null);
+
+  const [truckPhotoPreview, setTruckPhotoPreview] = useState<string | null>(
+    null
+  );
+  const [damagedPartPreview, setDamagedPartPreview] = useState<string | null>(
+    null
+  );
+  const [newPartPreview, setNewPartPreview] = useState<string | null>(null);
+
+  const truckFileInputRef = useRef<HTMLInputElement | null>(null);
+  const damagedPartFileInputRef = useRef<HTMLInputElement | null>(null);
+  const newPartFileInputRef = useRef<HTMLInputElement | null>(null);
+
   const [savingTech, setSavingTech] = useState(false);
 
   const [consumeOrderId, setConsumeOrderId] = useState("");
@@ -330,6 +333,9 @@ function MechanicsSolutionsDashboard() {
     setTruckPhotoFile(null);
     setDamagedPartFile(null);
     setNewPartFile(null);
+    setTruckPhotoPreview(order.truck?.resolvedPhoto || null);
+    setDamagedPartPreview(order.damagedPartUrl || null);
+    setNewPartPreview(order.newPartUrl || null);
   };
 
   const uploadFileToConvex = async (file: File): Promise<Id<"_storage">> => {
@@ -376,7 +382,8 @@ function MechanicsSolutionsDashboard() {
         compatibleVehicle: partVehicle,
         stockQty: Number(partStock) || 0,
         minAlert: Number(partMinAlert) || 1,
-        unitPrice: data?.currentUser?.role === "admin" ? Number(partPrice) || 0 : 0,
+        unitPrice:
+          data?.currentUser?.role === "admin" ? Number(partPrice) || 0 : 0,
         photoStorageId,
       });
       setPartSku("");
@@ -574,6 +581,19 @@ function MechanicsSolutionsDashboard() {
     });
   }, [data, search]);
 
+  const myRepairedTrucks = useMemo(() => {
+    if (!data) return [];
+    const myOrderTruckIds = new Set(
+      data.workOrders
+        .filter((o) => o.clientId === data.currentUser?._id)
+        .map((o) => o.truckId)
+    );
+    return data.trucks.filter(
+      (t) =>
+        t.ownerId === data.currentUser?._id || myOrderTruckIds.has(t._id)
+    );
+  }, [data]);
+
   if (data === undefined || !data.currentUser) {
     return (
       <main className="min-h-screen flex flex-col items-center justify-center bg-[#f1f5fb] gap-4">
@@ -602,7 +622,6 @@ function MechanicsSolutionsDashboard() {
   const isAdmin = !isClient && data.currentUser.role === "admin";
   const isMechanic = !isClient && data.currentUser.role === "mechanic";
 
-  // El cliente solo ve su portal; el mecánico solo puede navegar entre Tareas de hoy (orders), Bahías y patio e Inventario
   const allowedMechanicTabs: TabType[] = ["orders", "bays", "inventory"];
   const effectiveTab: TabType = isClient
     ? "clientPortal"
@@ -618,7 +637,6 @@ function MechanicsSolutionsDashboard() {
     (clerkEmailPrefix ? FLEET_USERNAMES[clerkEmailPrefix] : undefined) ||
     data.currentUser.name;
 
-  // Para el mecánico: tareas de hoy (órdenes activas asignadas a él o pendientes del día)
   const mechanicTodayOrders = useMemo(() => {
     const activeToday = filteredOrders.filter((o) => o.status !== "Listo");
     const assignedToMe = activeToday.filter((o) =>
@@ -931,7 +949,6 @@ function MechanicsSolutionsDashboard() {
         </header>
 
         <div className="p-4 md:p-7 max-w-[1800px] mx-auto">
-          {/* PAGE TITLE */}
           <div className="flex flex-wrap justify-between items-center gap-3 mb-5">
             <div>
               <p className="text-xs text-blue-600 font-bold uppercase tracking-wider">
@@ -958,7 +975,7 @@ function MechanicsSolutionsDashboard() {
             )}
           </div>
 
-          {/* DASHBOARD (SOLO ADMINISTRADOR) */}
+          {/* DASHBOARD (SOLO ADMIN) */}
           {effectiveTab === "dashboard" && isAdmin && (
             <div className="space-y-6 animate-fade-in">
               <section
@@ -972,16 +989,13 @@ function MechanicsSolutionsDashboard() {
                   <p className="text-blue-300 text-xs md:text-sm font-bold uppercase tracking-[3px] mb-3">
                     Smarter Workshop • Stronger Fleet
                   </p>
-
                   <h1 className="text-3xl md:text-5xl font-black text-white leading-tight">
                     Mechanics
                     <span className="text-blue-400">Solutions</span>
                   </h1>
-
                   <p className="text-slate-200 text-sm md:text-lg mt-3 mb-6">
                     Gestiona tu taller de manera eficiente y profesional.
                   </p>
-
                   <button
                     onClick={() => setShowNewOrder(true)}
                     className="flex items-center gap-2 bg-blue-600 hover:bg-blue-500 text-white px-6 py-3 rounded-xl font-bold shadow-lg transition"
@@ -1024,7 +1038,6 @@ function MechanicsSolutionsDashboard() {
                   },
                 ].map((stat) => {
                   const Icon = stat.icon;
-
                   return (
                     <div
                       key={stat.title}
@@ -1035,7 +1048,6 @@ function MechanicsSolutionsDashboard() {
                       >
                         <Icon className="w-7 h-7 text-white" />
                       </div>
-
                       <div className="min-w-0">
                         <p className="text-xs text-slate-500 font-semibold">
                           {stat.title}
@@ -1059,7 +1071,6 @@ function MechanicsSolutionsDashboard() {
                       <CarFront className="w-6 h-6 text-blue-600" />
                       <h3 className="font-black text-lg">Órdenes recientes</h3>
                     </div>
-
                     <button
                       onClick={() => setActiveTab("orders")}
                       className="text-blue-600 text-sm font-bold flex items-center gap-1"
@@ -1078,7 +1089,6 @@ function MechanicsSolutionsDashboard() {
                           <th className="px-4 py-3">Estado</th>
                         </tr>
                       </thead>
-
                       <tbody>
                         {data.workOrders.slice(0, 6).map((order) => (
                           <tr
@@ -1121,17 +1131,6 @@ function MechanicsSolutionsDashboard() {
                             </td>
                           </tr>
                         ))}
-
-                        {data.workOrders.length === 0 && (
-                          <tr>
-                            <td
-                              colSpan={4}
-                              className="text-center p-8 text-slate-400"
-                            >
-                              No hay órdenes registradas.
-                            </td>
-                          </tr>
-                        )}
                       </tbody>
                     </table>
                   </div>
@@ -1223,20 +1222,18 @@ function MechanicsSolutionsDashboard() {
             </div>
           )}
 
-          {/* ORDERS (ÓRDENES DE TRABAJO PARA ADMIN / TAREAS DE HOY PARA MECÁNICO) */}
+          {/* ORDERS / TAREAS DE HOY */}
           {effectiveTab === "orders" && (
             <section className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden animate-fade-in">
               <div className="p-5 border-b border-slate-100 flex flex-wrap justify-between items-center gap-3">
                 <div>
                   <h3 className="font-black text-lg">
-                    {isMechanic
-                      ? "Mis tareas de hoy"
-                      : "Registro de órdenes"}
+                    {isMechanic ? "Mis tareas de hoy" : "Registro de órdenes"}
                   </h3>
                   <p className="text-xs text-slate-500 mt-1">
                     {displayedOrders.length} resultados · Haz clic en
-                    &ldquo;Ficha y Fotos&rdquo; para registrar diagnóstico,
-                    foto del camión, pieza dañada y pieza nueva.
+                    &ldquo;Ficha y Fotos&rdquo; para abrir la ficha técnica de
+                    la unidad.
                   </p>
                 </div>
 
@@ -1376,19 +1373,6 @@ function MechanicsSolutionsDashboard() {
                         </td>
                       </tr>
                     ))}
-
-                    {displayedOrders.length === 0 && (
-                      <tr>
-                        <td
-                          colSpan={isAdmin ? 8 : 7}
-                          className="p-10 text-center text-slate-400"
-                        >
-                          {isMechanic
-                            ? "No tienes tareas pendientes asignadas para hoy."
-                            : "No se encontraron órdenes."}
-                        </td>
-                      </tr>
-                    )}
                   </tbody>
                 </table>
               </div>
@@ -1403,7 +1387,6 @@ function MechanicsSolutionsDashboard() {
                   const trucks = data.trucks.filter(
                     (truck) => truck.location === location
                   );
-
                   const isBay = location.startsWith("Bahía");
 
                   return (
@@ -1500,12 +1483,6 @@ function MechanicsSolutionsDashboard() {
                             </div>
                           </div>
                         ))}
-
-                        {trucks.length === 0 && (
-                          <div className="text-center text-slate-400 text-xs py-10">
-                            Espacio disponible
-                          </div>
-                        )}
                       </div>
                     </div>
                   );
@@ -1514,18 +1491,14 @@ function MechanicsSolutionsDashboard() {
             </section>
           )}
 
-          {/* INVENTORY (PRECIOS SOLO VISIBLES Y EDITABLES POR ADMIN) */}
+          {/* INVENTORY */}
           {effectiveTab === "inventory" && (
             <section className="space-y-5 animate-fade-in">
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                 <div className="bg-white rounded-2xl p-5 border border-slate-200">
                   <Package className="text-blue-600 w-7 h-7 mb-3" />
-                  <p className="text-2xl font-black">
-                    {data.inventory.length}
-                  </p>
-                  <p className="text-xs text-slate-500">
-                    Productos registrados
-                  </p>
+                  <p className="text-2xl font-black">{data.inventory.length}</p>
+                  <p className="text-xs text-slate-500">Productos registrados</p>
                 </div>
 
                 <div className="bg-white rounded-2xl p-5 border border-slate-200">
@@ -1536,9 +1509,7 @@ function MechanicsSolutionsDashboard() {
                       0
                     )}
                   </p>
-                  <p className="text-xs text-slate-500">
-                    Unidades en existencia
-                  </p>
+                  <p className="text-xs text-slate-500">Unidades en existencia</p>
                 </div>
 
                 <div className="bg-white rounded-2xl p-5 border border-slate-200">
@@ -1587,17 +1558,13 @@ function MechanicsSolutionsDashboard() {
                     <tbody>
                       {data.inventory.map((part) => {
                         const warning = part.stockQty <= part.minAlert;
-
                         return (
                           <tr
                             key={part._id}
                             className="border-t border-slate-100 hover:bg-blue-50/30"
                           >
                             <td className="p-4">
-                              <label
-                                title="Clic para subir o cambiar foto de la pieza"
-                                className="cursor-pointer w-14 h-14 rounded-xl overflow-hidden border border-slate-200 bg-slate-50 flex items-center justify-center hover:opacity-80 transition"
-                              >
+                              <label className="cursor-pointer w-14 h-14 rounded-xl overflow-hidden border border-slate-200 bg-slate-50 flex items-center justify-center hover:opacity-80 transition">
                                 {part.resolvedPhoto ? (
                                   <img
                                     src={part.resolvedPhoto}
@@ -1661,16 +1628,6 @@ function MechanicsSolutionsDashboard() {
                           </tr>
                         );
                       })}
-                      {data.inventory.length === 0 && (
-                        <tr>
-                          <td
-                            colSpan={isAdmin ? 8 : 7}
-                            className="p-8 text-center text-slate-400"
-                          >
-                            No hay repuestos en inventario.
-                          </td>
-                        </tr>
-                      )}
                     </tbody>
                   </table>
                 </div>
@@ -1755,82 +1712,275 @@ function MechanicsSolutionsDashboard() {
             </section>
           )}
 
-          {/* CLIENT PORTAL (SOLO CLIENTES Y ADMINISTRADORES) */}
+          {/* CLIENT PORTAL */}
           {effectiveTab === "clientPortal" && (isClient || isAdmin) && (
             <section className="space-y-6 animate-fade-in">
               {isClient ? (
-                <div className="bg-white rounded-2xl border-2 border-blue-200 p-6 shadow-sm">
-                  <div className="flex items-center gap-3 mb-4">
-                    <div className="w-11 h-11 rounded-xl bg-blue-600 text-white flex items-center justify-center">
-                      <Truck className="w-6 h-6" />
+                <>
+                  <div className="bg-white rounded-2xl border-2 border-blue-200 p-6 shadow-sm">
+                    <div className="flex items-center gap-3 mb-4">
+                      <div className="w-11 h-11 rounded-xl bg-blue-600 text-white flex items-center justify-center">
+                        <Truck className="w-6 h-6" />
+                      </div>
+                      <div>
+                        <h3 className="font-black text-lg text-slate-900">
+                          Nueva Orden de Servicio — {activeFleetName}
+                        </h3>
+                        <p className="text-xs text-slate-500">
+                          Ingresa el número de camión y dónde se encuentra para
+                          enviarlo al taller.
+                        </p>
+                      </div>
                     </div>
-                    <div>
-                      <h3 className="font-black text-lg text-slate-900">
-                        Nueva Orden de Servicio — {activeFleetName}
-                      </h3>
-                      <p className="text-xs text-slate-500">
-                        Ingresa el número de camión y dónde se encuentra para
-                        enviarlo al taller.
-                      </p>
-                    </div>
+
+                    <form
+                      onSubmit={handleClientRequestSubmit}
+                      className="grid grid-cols-1 md:grid-cols-3 gap-4"
+                    >
+                      <div>
+                        <label className="block text-xs font-bold mb-1.5 text-slate-700">
+                          Número de Camión *
+                        </label>
+                        <input
+                          required
+                          value={clientTruckNum}
+                          onChange={(e) => setClientTruckNum(e.target.value)}
+                          placeholder="Ej. #304"
+                          className="w-full bg-slate-50 border border-slate-200 rounded-xl p-3 text-sm font-semibold"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-bold mb-1.5 text-slate-700">
+                          Lugar donde se encuentra *
+                        </label>
+                        <input
+                          required
+                          value={clientTruckLoc}
+                          onChange={(e) => setClientTruckLoc(e.target.value)}
+                          placeholder="Ej. Terminal Niles / Patio / En Ruta"
+                          className="w-full bg-slate-50 border border-slate-200 rounded-xl p-3 text-sm font-semibold"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-bold mb-1.5 text-slate-700">
+                          Falla o Servicio (Opcional)
+                        </label>
+                        <input
+                          value={clientFaultDesc}
+                          onChange={(e) => setClientFaultDesc(e.target.value)}
+                          placeholder="Ej. Check Engine / Frenos / PM"
+                          className="w-full bg-slate-50 border border-slate-200 rounded-xl p-3 text-sm"
+                        />
+                      </div>
+
+                      <div className="md:col-span-3 flex justify-end">
+                        <button
+                          type="submit"
+                          disabled={sendingClientReq}
+                          className="flex items-center gap-2 bg-blue-600 hover:bg-blue-700 disabled:bg-slate-300 text-white px-6 py-3 rounded-xl text-sm font-bold shadow transition"
+                        >
+                          <Send className="w-4 h-4" />
+                          {sendingClientReq
+                            ? "Enviando al taller..."
+                            : "Nueva Orden"}
+                        </button>
+                      </div>
+                    </form>
                   </div>
 
-                  <form
-                    onSubmit={handleClientRequestSubmit}
-                    className="grid grid-cols-1 md:grid-cols-3 gap-4"
-                  >
+                  {/* MIS CAMIONES REPARADOS + FICHA TÉCNICA + HISTORIAL DE REPARACIONES */}
+                  <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm space-y-5">
                     <div>
-                      <label className="block text-xs font-bold mb-1.5 text-slate-700">
-                        Número de Camión *
-                      </label>
-                      <input
-                        required
-                        value={clientTruckNum}
-                        onChange={(e) => setClientTruckNum(e.target.value)}
-                        placeholder="Ej. #304"
-                        className="w-full bg-slate-50 border border-slate-200 rounded-xl p-3 text-sm font-semibold"
-                      />
+                      <h3 className="font-black text-lg text-slate-900">
+                        Mis Camiones Reparados
+                      </h3>
+                      <p className="text-xs text-slate-500 mt-1">
+                        Abre la ficha técnica de cada camión para consultar su
+                        historial de reparaciones y las fotos de las piezas
+                        nuevas colocadas.
+                      </p>
                     </div>
 
-                    <div>
-                      <label className="block text-xs font-bold mb-1.5 text-slate-700">
-                        Lugar donde se encuentra *
-                      </label>
-                      <input
-                        required
-                        value={clientTruckLoc}
-                        onChange={(e) => setClientTruckLoc(e.target.value)}
-                        placeholder="Ej. Terminal Niles / Patio / En Ruta"
-                        className="w-full bg-slate-50 border border-slate-200 rounded-xl p-3 text-sm font-semibold"
-                      />
-                    </div>
+                    {myRepairedTrucks.length === 0 ? (
+                      <p className="text-sm text-slate-400">
+                        Aún no hay camiones registrados en el historial de tu
+                        flota.
+                      </p>
+                    ) : (
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                        {myRepairedTrucks.map((truck) => {
+                          const latestOrder = data.workOrders.find(
+                            (o) => o.truckId === truck._id
+                          );
+                          const isSelected = selectedClientTruckId === truck._id;
+                          const historyItems =
+                            truck.repairHistory && truck.repairHistory.length > 0
+                              ? truck.repairHistory
+                              : latestOrder
+                              ? [
+                                  {
+                                    orderCode: latestOrder.orderCode,
+                                    date:
+                                      latestOrder.technicalReport?.updatedAt ||
+                                      "Reciente",
+                                    mechanicName:
+                                      latestOrder.technicalReport
+                                        ?.mechanicName || "Taller",
+                                    mileage: truck.mileage || "—",
+                                    faultCode: latestOrder.faultCode || "",
+                                    rootCause:
+                                      latestOrder.technicalReport?.rootCause ||
+                                      latestOrder.faultDescription,
+                                    recommendedParts:
+                                      latestOrder.technicalReport
+                                        ?.recommendedParts || "—",
+                                    status: latestOrder.status,
+                                    newPartUrl: latestOrder.newPartUrl,
+                                    damagedPartUrl: latestOrder.damagedPartUrl,
+                                    truckPhotoUrl: truck.resolvedPhoto,
+                                  },
+                                ]
+                              : [];
 
-                    <div>
-                      <label className="block text-xs font-bold mb-1.5 text-slate-700">
-                        Falla o Servicio (Opcional)
-                      </label>
-                      <input
-                        value={clientFaultDesc}
-                        onChange={(e) => setClientFaultDesc(e.target.value)}
-                        placeholder="Ej. Check Engine / Frenos / PM"
-                        className="w-full bg-slate-50 border border-slate-200 rounded-xl p-3 text-sm"
-                      />
-                    </div>
+                          return (
+                            <div
+                              key={truck._id}
+                              className="rounded-2xl border border-slate-200 overflow-hidden bg-slate-50/40"
+                            >
+                              <div className="p-4 flex items-center justify-between gap-3 bg-white border-b border-slate-100">
+                                <div className="flex items-center gap-3">
+                                  <img
+                                    src={getTruckImage(truck)}
+                                    alt={truck.makeModel}
+                                    className="w-14 h-14 rounded-xl object-cover border border-slate-200"
+                                  />
+                                  <div>
+                                    <p className="font-black text-slate-900 text-base">
+                                      Unidad {truck.unitNumber}
+                                    </p>
+                                    <p className="text-xs text-slate-500">
+                                      {truck.makeModel}{" "}
+                                      {truck.year ? `· ${truck.year}` : ""}
+                                    </p>
+                                  </div>
+                                </div>
 
-                    <div className="md:col-span-3 flex justify-end">
-                      <button
-                        type="submit"
-                        disabled={sendingClientReq}
-                        className="flex items-center gap-2 bg-blue-600 hover:bg-blue-700 disabled:bg-slate-300 text-white px-6 py-3 rounded-xl text-sm font-bold shadow transition"
-                      >
-                        <Send className="w-4 h-4" />
-                        {sendingClientReq
-                          ? "Enviando al taller..."
-                          : "Nueva Orden"}
-                      </button>
-                    </div>
-                  </form>
-                </div>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setSelectedClientTruckId(
+                                      isSelected ? null : truck._id
+                                    )
+                                  }
+                                  className="bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold px-3.5 py-2 rounded-xl transition"
+                                >
+                                  {isSelected
+                                    ? "Cerrar ficha"
+                                    : "Ver ficha técnica"}
+                                </button>
+                              </div>
+
+                              {isSelected && (
+                                <div className="p-4 space-y-4">
+                                  <div className="bg-white rounded-xl border border-slate-200 p-4 space-y-2">
+                                    <p className="text-xs font-black uppercase tracking-wider text-blue-700">
+                                      Ficha Técnica de la Unidad
+                                    </p>
+                                    <div className="grid grid-cols-2 gap-2 text-xs text-slate-700">
+                                      <p>
+                                        <strong>Motor:</strong>{" "}
+                                        {truck.engine || "—"}
+                                      </p>
+                                      <p>
+                                        <strong>Millaje:</strong>{" "}
+                                        {truck.mileage || "—"}
+                                      </p>
+                                      <p>
+                                        <strong>VIN:</strong> {truck.vin || "—"}
+                                      </p>
+                                      <p>
+                                        <strong>Placa:</strong>{" "}
+                                        {truck.plate || "—"}
+                                      </p>
+                                    </div>
+                                  </div>
+
+                                  <div className="space-y-3">
+                                    <h4 className="font-black text-sm text-slate-900">
+                                      Historial de reparaciones (
+                                      {historyItems.length})
+                                    </h4>
+
+                                    {historyItems.map((rep, idx) => (
+                                      <div
+                                        key={`${rep.orderCode}-${idx}`}
+                                        className="bg-white rounded-xl border border-slate-200 p-4 space-y-3"
+                                      >
+                                        <div className="flex items-center justify-between gap-2">
+                                          <span className="font-black text-xs text-blue-700">
+                                            {rep.orderCode} · {rep.date}
+                                          </span>
+                                          <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-700">
+                                            {rep.status}
+                                          </span>
+                                        </div>
+
+                                        <p className="text-xs text-slate-800">
+                                          <strong>Reparación realizada:</strong>{" "}
+                                          {rep.rootCause}
+                                        </p>
+                                        <p className="text-xs text-slate-700">
+                                          <strong>Piezas colocadas:</strong>{" "}
+                                          {rep.recommendedParts}
+                                        </p>
+                                        <p className="text-[11px] text-slate-500">
+                                          Mecánico: {rep.mechanicName} ·
+                                          Millaje: {rep.mileage}
+                                        </p>
+
+                                        {(rep.newPartUrl ||
+                                          rep.damagedPartUrl) && (
+                                          <div className="grid grid-cols-2 gap-3 pt-1">
+                                            {rep.newPartUrl && (
+                                              <div>
+                                                <p className="text-[11px] font-bold text-emerald-700 mb-1">
+                                                  Pieza nueva colocada
+                                                </p>
+                                                <img
+                                                  src={rep.newPartUrl}
+                                                  alt="Pieza nueva colocada"
+                                                  className="w-full h-28 object-cover rounded-lg border border-emerald-200"
+                                                />
+                                              </div>
+                                            )}
+                                            {rep.damagedPartUrl && (
+                                              <div>
+                                                <p className="text-[11px] font-bold text-red-600 mb-1">
+                                                  Pieza reemplazada
+                                                </p>
+                                                <img
+                                                  src={rep.damagedPartUrl}
+                                                  alt="Pieza reemplazada"
+                                                  className="w-full h-28 object-cover rounded-lg border border-red-200"
+                                                />
+                                              </div>
+                                            )}
+                                          </div>
+                                        )}
+                                      </div>
+                                    ))}
+                                  </div>
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                </>
               ) : (
                 <>
                   <div className="rounded-2xl bg-gradient-to-r from-[#061a3b] to-blue-700 p-7 text-white">
@@ -1841,7 +1991,7 @@ function MechanicsSolutionsDashboard() {
                     <p className="text-blue-100 text-sm mt-2 max-w-xl">
                       Recibe las unidades reportadas por tus clientes, asígnales
                       un mecánico y publica sus fichas técnicas con precios y
-                      fotos antes y después.
+                      fotos.
                     </p>
                   </div>
 
@@ -1997,13 +2147,6 @@ function MechanicsSolutionsDashboard() {
                               </div>
                             </div>
                           ))}
-
-                          {clientOrders.length === 0 && (
-                            <p className="text-sm text-slate-400">
-                              Aún no hay órdenes de trabajo en curso para esta
-                              cuenta.
-                            </p>
-                          )}
                         </div>
                       </div>
                     );
@@ -2314,7 +2457,7 @@ function MechanicsSolutionsDashboard() {
             </section>
           )}
 
-          {/* ADMIN: FACTURACIÓN Y REPORTES (SOLO ADMIN) */}
+          {/* ADMIN: FACTURACIÓN Y REPORTES */}
           {effectiveTab === "adminReports" && isAdmin && (
             <section className="space-y-6 animate-fade-in">
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
@@ -2488,9 +2631,7 @@ function MechanicsSolutionsDashboard() {
           {effectiveTab === "adminSettings" && isAdmin && (
             <section className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm max-w-2xl space-y-5">
               <div>
-                <h3 className="font-black text-lg">
-                  Configuración del Taller
-                </h3>
+                <h3 className="font-black text-lg">Configuración del Taller</h3>
                 <p className="text-xs text-slate-500 mt-1">
                   Estado de los servicios conectados y reinicio de base de datos.
                 </p>
@@ -2529,7 +2670,6 @@ function MechanicsSolutionsDashboard() {
             </section>
           )}
 
-          {/* FOOTER */}
           <footer className="py-7 text-center text-xs text-slate-400">
             MechanicsSolutions · Smarter Workshop • Stronger Fleet
             <br />
@@ -2538,9 +2678,9 @@ function MechanicsSolutionsDashboard() {
         </div>
       </main>
 
-      {/* MODAL NUEVA PIEZA INVENTARIO (PRECIO SOLO ADMIN) */}
+      {/* MODAL NUEVA PIEZA INVENTARIO */}
       {showNewPart && (
-        <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
+        <div className="fixed inset-0 z-50 bg-slate-950/60 flex items-center justify-center p-4 overflow-y-auto">
           <form
             onSubmit={handleAddPart}
             className="bg-white rounded-2xl shadow-2xl p-6 w-full max-w-lg my-4 space-y-4"
@@ -2637,7 +2777,11 @@ function MechanicsSolutionsDashboard() {
               />
             </div>
 
-            <div className={`grid ${isAdmin ? "grid-cols-3" : "grid-cols-2"} gap-3`}>
+            <div
+              className={`grid ${
+                isAdmin ? "grid-cols-3" : "grid-cols-2"
+              } gap-3`}
+            >
               <div>
                 <label className="block text-xs font-bold mb-1.5">
                   Cantidad *
@@ -2704,9 +2848,9 @@ function MechanicsSolutionsDashboard() {
         </div>
       )}
 
-      {/* MODAL NUEVA ORDEN (SOLO ADMIN) */}
+      {/* MODAL NUEVA ORDEN */}
       {showNewOrder && isAdmin && (
-        <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-sm flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-slate-950/60 flex items-center justify-center p-4">
           <form
             onSubmit={handleCreateOrder}
             className="bg-white rounded-2xl shadow-2xl p-6 w-full max-w-lg"
@@ -2718,7 +2862,6 @@ function MechanicsSolutionsDashboard() {
                   Registra una nueva solicitud de servicio.
                 </p>
               </div>
-
               <button
                 type="button"
                 onClick={() => setShowNewOrder(false)}
@@ -2730,10 +2873,7 @@ function MechanicsSolutionsDashboard() {
 
             <div className="space-y-4">
               <div>
-                <label className="block text-xs font-bold mb-2">
-                  Vehículo
-                </label>
-
+                <label className="block text-xs font-bold mb-2">Vehículo</label>
                 <select
                   required
                   value={selectedTruck}
@@ -2741,7 +2881,6 @@ function MechanicsSolutionsDashboard() {
                   className="w-full bg-slate-50 border border-slate-200 rounded-xl p-3 text-sm"
                 >
                   <option value="">Seleccionar vehículo</option>
-
                   {data.trucks.map((truck) => (
                     <option key={truck._id} value={truck._id}>
                       {truck.unitNumber} — {truck.makeModel}
@@ -2754,7 +2893,6 @@ function MechanicsSolutionsDashboard() {
                 <label className="block text-xs font-bold mb-2">
                   Descripción de la falla
                 </label>
-
                 <textarea
                   required
                   rows={4}
@@ -2769,7 +2907,6 @@ function MechanicsSolutionsDashboard() {
                 <label className="block text-xs font-bold mb-2">
                   Código de falla (opcional)
                 </label>
-
                 <input
                   value={faultCode}
                   onChange={(event) => setFaultCode(event.target.value)}
@@ -2787,7 +2924,6 @@ function MechanicsSolutionsDashboard() {
               >
                 Cancelar
               </button>
-
               <button
                 type="submit"
                 disabled={creatingOrder || !faultDesc.trim()}
@@ -2800,202 +2936,327 @@ function MechanicsSolutionsDashboard() {
         </div>
       )}
 
-      {/* MODAL FICHA TÉCNICA + FOTOS (CAMPO DE PRECIO/COSTO SOLO VISIBLE PARA ADMIN) */}
+      {/* MODAL FICHA TÉCNICA REDISEÑADO + FOTOS TÁCTILES PARA TELÉFONO */}
       {editingOrder && editingOrder.truck && (
-        <div className="fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-sm flex items-center justify-center p-3 overflow-y-auto">
+        <div className="fixed inset-0 z-50 bg-slate-950/75 flex items-center justify-center p-3 overflow-y-auto">
           <form
             onSubmit={handleSaveTechnicalSheet}
-            className="bg-white rounded-2xl shadow-2xl p-5 md:p-7 w-full max-w-3xl my-5 space-y-4"
+            className="bg-[#f8fafc] rounded-3xl shadow-2xl w-full max-w-4xl my-5 overflow-hidden border border-slate-200"
           >
-            <div className="flex justify-between items-center border-b border-slate-100 pb-4">
+            <div className="bg-[#061a3b] text-white px-6 py-5 flex items-center justify-between gap-4">
               <div>
-                <p className="text-xs text-blue-600 font-bold">
-                  {editingOrder.orderCode} · FICHA TÉCNICA Y EVIDENCIA
-                </p>
-                <h3 className="text-xl font-black mt-1">
-                  {editingOrder.truck.unitNumber} —{" "}
-                  {editingOrder.truck.makeModel}
+                <div className="flex items-center gap-2">
+                  <span className="bg-blue-500/20 border border-blue-400/40 text-blue-200 text-[11px] font-bold px-2.5 py-0.5 rounded-full">
+                    {editingOrder.orderCode}
+                  </span>
+                  <span className="text-xs text-slate-300 font-semibold">
+                    Ficha Técnica de Unidad
+                  </span>
+                </div>
+                <h3 className="text-xl md:text-2xl font-black mt-1">
+                  Unidad {editingOrder.truck.unitNumber} ·{" "}
+                  {techMakeModel || editingOrder.truck.makeModel}
                 </h3>
               </div>
 
               <button
                 type="button"
                 onClick={() => setEditingOrder(null)}
-                className="text-slate-400 hover:text-slate-900"
+                className="w-10 h-10 rounded-xl bg-white/10 hover:bg-white/20 flex items-center justify-center text-white transition"
               >
-                <X className="w-6 h-6" />
+                <X className="w-5 h-5" />
               </button>
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-3 bg-slate-50 p-4 rounded-xl border border-slate-200">
-              <div>
-                <label className="text-xs font-bold text-slate-800 block mb-1.5">
-                  1. Foto del Camión
-                </label>
-                <input
-                  type="file"
-                  accept="image/*"
-                  onChange={(event) =>
-                    setTruckPhotoFile(event.target.files?.[0] || null)
-                  }
-                  className="text-xs w-full"
-                />
+            <div className="p-5 md:p-6 space-y-5 max-h-[80vh] overflow-y-auto">
+              <div className="bg-white rounded-2xl border border-slate-200 p-4 md:p-5 shadow-sm space-y-4">
+                <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+                  <h4 className="font-black text-sm uppercase tracking-wider text-slate-800">
+                    1. Datos del Camión
+                  </h4>
+                  <span className="text-xs text-slate-400">
+                    Queda guardado en el historial de la unidad
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <Field
+                    label="Marca y Modelo"
+                    value={techMakeModel}
+                    onChange={setTechMakeModel}
+                    placeholder="Freightliner MT45"
+                  />
+                  <Field
+                    label="VIN"
+                    value={techVin}
+                    onChange={setTechVin}
+                    placeholder="4UZAARFD..."
+                  />
+                  <Field
+                    label="Placa"
+                    value={techPlate}
+                    onChange={setTechPlate}
+                    placeholder="IL-2793-TX"
+                  />
+                  <Field
+                    label="Año"
+                    value={techYear}
+                    onChange={setTechYear}
+                    placeholder="2020"
+                  />
+                  <Field
+                    label="Motor"
+                    value={techEngine}
+                    onChange={setTechEngine}
+                    placeholder="Cummins ISB 6.7L"
+                  />
+                  <Field
+                    label="Millaje"
+                    value={techMileage}
+                    onChange={setTechMileage}
+                    placeholder="148,520 mi"
+                  />
+                </div>
               </div>
 
-              <div>
-                <label className="text-xs font-bold text-red-600 block mb-1.5">
-                  2. Foto Pieza Dañada (Antes)
-                </label>
-                <input
-                  type="file"
-                  accept="image/*"
-                  onChange={(event) =>
-                    setDamagedPartFile(event.target.files?.[0] || null)
-                  }
-                  className="text-xs w-full"
+              <div className="bg-white rounded-2xl border border-slate-200 p-4 md:p-5 shadow-sm space-y-4">
+                <h4 className="font-black text-sm uppercase tracking-wider text-slate-800 border-b border-slate-100 pb-3">
+                  2. Diagnóstico y Reparación Realizada
+                </h4>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div>
+                    <label className="text-xs font-bold block mb-2">
+                      Mecánico
+                    </label>
+                    <select
+                      value={techMechanic}
+                      onChange={(e) => setTechMechanic(e.target.value)}
+                      className="w-full bg-slate-50 border border-slate-200 rounded-xl p-3 text-sm font-semibold"
+                    >
+                      <option value="Marvin">Marvin</option>
+                      <option value="Jorjand">Jorjand</option>
+                      <option value="Rolando L">Rolando L</option>
+                      <option value="Daham Blom">Daham Blom</option>
+                    </select>
+                  </div>
+
+                  <Field
+                    label="Código de falla"
+                    value={techFaultCode}
+                    onChange={setTechFaultCode}
+                    placeholder="Ej. P0401 / SPN 3251"
+                  />
+
+                  <div>
+                    <label className="text-xs font-bold block mb-2">
+                      Estado de la orden
+                    </label>
+                    <select
+                      value={techStatus}
+                      onChange={(event) =>
+                        setTechStatus(event.target.value as StatusType)
+                      }
+                      className="w-full bg-slate-50 border border-slate-200 rounded-xl p-3 text-sm font-semibold"
+                    >
+                      {STATUSES.map((status) => (
+                        <option key={status} value={status}>
+                          {status}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                <TextAreaField
+                  label="Reparación realizada y causa raíz"
+                  value={techRootCause}
+                  onChange={setTechRootCause}
                 />
-              </div>
 
-              <div>
-                <label className="text-xs font-bold text-emerald-600 block mb-1.5">
-                  3. Foto Pieza Nueva (Después)
-                </label>
-                <input
-                  type="file"
-                  accept="image/*"
-                  onChange={(event) =>
-                    setNewPartFile(event.target.files?.[0] || null)
-                  }
-                  className="text-xs w-full"
+                <TextAreaField
+                  label="Piezas nuevas colocadas y recomendaciones"
+                  value={techParts}
+                  onChange={setTechParts}
                 />
-              </div>
-            </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-              <Field
-                label="Marca y Modelo del Camión"
-                value={techMakeModel}
-                onChange={setTechMakeModel}
-                placeholder="Freightliner MT45"
-              />
-              <Field
-                label="VIN"
-                value={techVin}
-                onChange={setTechVin}
-                placeholder="4UZAARFD..."
-              />
-              <Field
-                label="Placa"
-                value={techPlate}
-                onChange={setTechPlate}
-                placeholder="IL-2793-TX"
-              />
-            </div>
-
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-              <Field
-                label="Año"
-                value={techYear}
-                onChange={setTechYear}
-                placeholder="2020"
-              />
-              <Field
-                label="Motor"
-                value={techEngine}
-                onChange={setTechEngine}
-                placeholder="Cummins ISB 6.7L"
-              />
-              <Field
-                label="Millaje"
-                value={techMileage}
-                onChange={setTechMileage}
-                placeholder="148,520 mi"
-              />
-            </div>
-
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-              <div>
-                <label className="text-xs font-bold block mb-2">
-                  Mecánico que realizó el trabajo
-                </label>
-                <select
-                  value={techMechanic}
-                  onChange={(e) => setTechMechanic(e.target.value)}
-                  className="w-full bg-slate-50 border border-slate-200 rounded-xl p-3 text-sm font-semibold"
+                <div
+                  className={`grid grid-cols-1 ${
+                    isAdmin ? "sm:grid-cols-2" : ""
+                  } gap-3`}
                 >
-                  <option value="Marvin">Marvin</option>
-                  <option value="Jorjand">Jorjand</option>
-                  <option value="Rolando L">Rolando L</option>
-                  <option value="Daham Blom">Daham Blom</option>
-                </select>
+                  <Field
+                    label="Síntomas reportados"
+                    value={techSymptoms}
+                    onChange={setTechSymptoms}
+                  />
+                  {isAdmin && (
+                    <Field
+                      label="Costo total en USD (Solo Admin)"
+                      value={techCost}
+                      onChange={setTechCost}
+                      type="number"
+                    />
+                  )}
+                </div>
               </div>
 
-              <Field
-                label="Código de falla"
-                value={techFaultCode}
-                onChange={setTechFaultCode}
-              />
+              <div className="bg-white rounded-2xl border border-slate-200 p-4 md:p-5 shadow-sm space-y-4">
+                <h4 className="font-black text-sm uppercase tracking-wider text-slate-800 border-b border-slate-100 pb-3">
+                  3. Evidencia Fotográfica (Camión · Pieza Vieja · Pieza Nueva)
+                </h4>
 
-              <div>
-                <label className="text-xs font-bold block mb-2">Estado</label>
-                <select
-                  value={techStatus}
-                  onChange={(event) =>
-                    setTechStatus(event.target.value as StatusType)
-                  }
-                  className="w-full bg-slate-50 border border-slate-200 rounded-xl p-3 text-sm"
-                >
-                  {STATUSES.map((status) => (
-                    <option key={status} value={status}>
-                      {status}
-                    </option>
-                  ))}
-                </select>
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                  {/* Camión */}
+                  <div className="rounded-2xl border border-slate-200 bg-slate-50/70 p-3 flex flex-col justify-between gap-3">
+                    <div>
+                      <p className="text-xs font-black text-slate-900">
+                        1. Foto del Camión
+                      </p>
+                      <p className="text-[11px] text-slate-500">
+                        {truckPhotoFile
+                          ? truckPhotoFile.name
+                          : "Foto de la unidad"}
+                      </p>
+                    </div>
+
+                    {truckPhotoPreview && (
+                      <img
+                        src={truckPhotoPreview}
+                        alt="Camión"
+                        className="w-full h-28 object-cover rounded-xl border border-slate-200"
+                      />
+                    )}
+
+                    <input
+                      ref={truckFileInputRef}
+                      type="file"
+                      accept="image/*"
+                      className="sr-only"
+                      onChange={(e) => {
+                        const file = e.target.files?.[0] || null;
+                        setTruckPhotoFile(file);
+                        if (file)
+                          setTruckPhotoPreview(URL.createObjectURL(file));
+                      }}
+                    />
+
+                    <button
+                      type="button"
+                      onClick={() => truckFileInputRef.current?.click()}
+                      className="w-full flex items-center justify-center gap-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl py-2.5 px-3 text-xs font-bold"
+                    >
+                      <Camera className="w-4 h-4" />
+                      {truckPhotoFile ? "Cambiar foto camión" : "Subir foto camión"}
+                    </button>
+                  </div>
+
+                  {/* Pieza Vieja */}
+                  <div className="rounded-2xl border border-red-200 bg-red-50/40 p-3 flex flex-col justify-between gap-3">
+                    <div>
+                      <p className="text-xs font-black text-red-700">
+                        2. Pieza Dañada (Vieja)
+                      </p>
+                      <p className="text-[11px] text-slate-500">
+                        {damagedPartFile
+                          ? damagedPartFile.name
+                          : "Pieza retirada"}
+                      </p>
+                    </div>
+
+                    {damagedPartPreview && (
+                      <img
+                        src={damagedPartPreview}
+                        alt="Pieza vieja"
+                        className="w-full h-28 object-cover rounded-xl border border-red-200"
+                      />
+                    )}
+
+                    <input
+                      ref={damagedPartFileInputRef}
+                      type="file"
+                      accept="image/*"
+                      className="sr-only"
+                      onChange={(e) => {
+                        const file = e.target.files?.[0] || null;
+                        setDamagedPartFile(file);
+                        if (file)
+                          setDamagedPartPreview(URL.createObjectURL(file));
+                      }}
+                    />
+
+                    <button
+                      type="button"
+                      onClick={() => damagedPartFileInputRef.current?.click()}
+                      className="w-full flex items-center justify-center gap-1.5 bg-red-600 hover:bg-red-700 text-white rounded-xl py-2.5 px-3 text-xs font-bold"
+                    >
+                      <Camera className="w-4 h-4" />
+                      {damagedPartFile
+                        ? "Cambiar pieza vieja"
+                        : "Subir pieza vieja"}
+                    </button>
+                  </div>
+
+                  {/* Pieza Nueva Colocada */}
+                  <div className="rounded-2xl border border-emerald-200 bg-emerald-50/40 p-3 flex flex-col justify-between gap-3">
+                    <div>
+                      <p className="text-xs font-black text-emerald-700">
+                        3. Pieza Nueva (Colocada)
+                      </p>
+                      <p className="text-[11px] text-slate-500">
+                        {newPartFile
+                          ? newPartFile.name
+                          : "Repuesto instalado"}
+                      </p>
+                    </div>
+
+                    {newPartPreview && (
+                      <img
+                        src={newPartPreview}
+                        alt="Pieza nueva"
+                        className="w-full h-28 object-cover rounded-xl border border-emerald-200"
+                      />
+                    )}
+
+                    <input
+                      ref={newPartFileInputRef}
+                      type="file"
+                      accept="image/*"
+                      className="sr-only"
+                      onChange={(e) => {
+                        const file = e.target.files?.[0] || null;
+                        setNewPartFile(file);
+                        if (file) setNewPartPreview(URL.createObjectURL(file));
+                      }}
+                    />
+
+                    <button
+                      type="button"
+                      onClick={() => newPartFileInputRef.current?.click()}
+                      className="w-full flex items-center justify-center gap-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl py-2.5 px-3 text-xs font-bold"
+                    >
+                      <Camera className="w-4 h-4" />
+                      {newPartFile
+                        ? "Cambiar pieza nueva"
+                        : "Subir pieza nueva"}
+                    </button>
+                  </div>
+                </div>
               </div>
             </div>
 
-            <TextAreaField
-              label="Breve diagnóstico del mecánico (Causa y reparación realizada)"
-              value={techRootCause}
-              onChange={setTechRootCause}
-            />
-
-            <TextAreaField
-              label="Piezas colocadas y recomendaciones"
-              value={techParts}
-              onChange={setTechParts}
-            />
-
-            <div className={`grid grid-cols-1 ${isAdmin ? "md:grid-cols-2" : ""} gap-3`}>
-              <Field
-                label="Síntomas reportados"
-                value={techSymptoms}
-                onChange={setTechSymptoms}
-              />
-              {isAdmin && (
-                <Field
-                  label="Costo total en USD (Solo Administrador)"
-                  value={techCost}
-                  onChange={setTechCost}
-                  placeholder="150"
-                  type="number"
-                />
-              )}
-            </div>
-
-            <div className="flex gap-3 pt-2">
+            <div className="bg-white border-t border-slate-200 px-6 py-4 flex gap-3">
               <button
                 type="button"
                 onClick={() => setEditingOrder(null)}
-                className="flex-1 border border-slate-200 rounded-xl py-3 text-sm font-bold"
+                className="flex-1 rounded-xl border border-slate-200 py-3 text-sm font-bold text-slate-700 hover:bg-slate-50"
               >
                 Cancelar
               </button>
-
               <button
                 type="submit"
                 disabled={savingTech}
-                className="flex-1 bg-blue-600 hover:bg-blue-700 disabled:bg-slate-300 text-white rounded-xl py-3 text-sm font-bold"
+                className="flex-1 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:bg-slate-300 text-white py-3 text-sm font-bold shadow"
               >
                 {savingTech ? "Guardando..." : "Guardar Ficha Técnica"}
               </button>

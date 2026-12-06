@@ -95,7 +95,9 @@ export const syncCurrentUser = mutation({
     }
 
     const email = (identity.email ?? "").trim().toLowerCase();
-    const rawUsername = extractClerkUsername(identity as Record<string, unknown>);
+    const rawUsername = extractClerkUsername(
+      identity as Record<string, unknown>
+    );
     const cleanLogin = normalizeKey(rawUsername);
     const allUsers = await ctx.db.query("users").collect();
 
@@ -460,7 +462,24 @@ export const getDashboardData = query({
         const resolvedPhoto = t.photoStorageId
           ? await ctx.storage.getUrl(t.photoStorageId)
           : t.photoUrl ?? null;
-        return { ...t, resolvedPhoto };
+
+        const rawHistory = Array.isArray(t.repairHistory) ? t.repairHistory : [];
+        const repairHistory = await Promise.all(
+          rawHistory.map(async (entry) => ({
+            ...entry,
+            newPartUrl: entry.newPartStorageId
+              ? await ctx.storage.getUrl(entry.newPartStorageId)
+              : null,
+            damagedPartUrl: entry.damagedPartStorageId
+              ? await ctx.storage.getUrl(entry.damagedPartStorageId)
+              : null,
+            truckPhotoUrl: entry.truckPhotoStorageId
+              ? await ctx.storage.getUrl(entry.truckPhotoStorageId)
+              : resolvedPhoto,
+          }))
+        );
+
+        return { ...t, resolvedPhoto, repairHistory };
       })
     );
 
@@ -681,6 +700,22 @@ export const saveTechnicalSheet = mutation({
           .unique()
       : null;
 
+    const existingTruck = await ctx.db.get(args.truckId);
+    const existingOrder = await ctx.db.get(args.orderId);
+    const prevReport = existingOrder?.technicalReport;
+
+    const authorizedCost =
+      caller?.role === "admin"
+        ? args.totalCost
+        : existingOrder?.totalCost ?? 150;
+
+    const resolvedTruckPhotoId =
+      args.truckPhotoStorageId ?? existingTruck?.photoStorageId;
+    const resolvedDamagedStorageId =
+      args.damagedPartStorageId ?? prevReport?.damagedPartStorageId;
+    const resolvedNewStorageId =
+      args.newPartStorageId ?? prevReport?.newPartStorageId;
+
     const truckUpdates: Record<string, unknown> = {
       year: args.year,
       engine: args.engine,
@@ -689,19 +724,41 @@ export const saveTechnicalSheet = mutation({
     if (args.makeModel?.trim()) truckUpdates.makeModel = args.makeModel.trim();
     if (args.vin?.trim()) truckUpdates.vin = args.vin.trim();
     if (args.plate?.trim()) truckUpdates.plate = args.plate.trim();
-    if (args.truckPhotoStorageId) {
-      truckUpdates.photoStorageId = args.truckPhotoStorageId;
+    if (resolvedTruckPhotoId) {
+      truckUpdates.photoStorageId = resolvedTruckPhotoId;
     }
+
+    const prevHistory = Array.isArray(existingTruck?.repairHistory)
+      ? existingTruck.repairHistory
+      : [];
+
+    const historyEntry = {
+      orderId: String(args.orderId),
+      orderCode: existingOrder?.orderCode ?? "ORDEN",
+      date: new Date().toLocaleDateString("es-US", {
+        month: "short",
+        day: "numeric",
+        year: "numeric",
+      }),
+      mechanicName: args.mechanicName,
+      mileage: args.mileage,
+      faultCode: args.faultCode,
+      symptoms: args.symptoms,
+      rootCause: args.rootCause,
+      recommendedParts: args.recommendedParts,
+      status: args.status,
+      totalCost: authorizedCost,
+      damagedPartStorageId: resolvedDamagedStorageId,
+      newPartStorageId: resolvedNewStorageId,
+      truckPhotoStorageId: resolvedTruckPhotoId,
+    };
+
+    const filteredHistory = prevHistory.filter(
+      (item) => item.orderId !== String(args.orderId)
+    );
+    truckUpdates.repairHistory = [historyEntry, ...filteredHistory];
+
     await ctx.db.patch(args.truckId, truckUpdates);
-
-    const existingOrder = await ctx.db.get(args.orderId);
-    const prevReport = existingOrder?.technicalReport;
-
-    // Solo el administrador puede establecer o modificar precios/valores
-    const authorizedCost =
-      caller?.role === "admin"
-        ? args.totalCost
-        : existingOrder?.totalCost ?? 150;
 
     await ctx.db.patch(args.orderId, {
       faultCode: args.faultCode,
@@ -716,10 +773,8 @@ export const saveTechnicalSheet = mutation({
         scannerNotes: args.scannerNotes,
         evidenceStorageId:
           args.evidenceStorageId ?? prevReport?.evidenceStorageId,
-        damagedPartStorageId:
-          args.damagedPartStorageId ?? prevReport?.damagedPartStorageId,
-        newPartStorageId:
-          args.newPartStorageId ?? prevReport?.newPartStorageId,
+        damagedPartStorageId: resolvedDamagedStorageId,
+        newPartStorageId: resolvedNewStorageId,
         publishedToClient: true,
         updatedAt: new Date().toLocaleString("es-US", {
           month: "short",

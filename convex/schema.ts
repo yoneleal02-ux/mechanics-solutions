@@ -17,14 +17,9 @@ export default defineSchema({
   trucks: defineTable({
     unitNumber: v.string(),
     makeModel: v.string(),
-    year: v.optional(v.string()),
-    engine: v.optional(v.string()),
-    mileage: v.optional(v.string()),
     vin: v.string(),
     plate: v.string(),
     ownerId: v.id("users"),
-    photoStorageId: v.optional(v.id("_storage")),
-    photoUrl: v.optional(v.string()),
     location: v.union(
       v.literal("En Ruta"),
       v.literal("Patio P-01"),
@@ -36,6 +31,31 @@ export default defineSchema({
       v.literal("Bahía 03"),
       v.literal("Bahía 04")
     ),
+    year: v.optional(v.string()),
+    engine: v.optional(v.string()),
+    mileage: v.optional(v.string()),
+    photoUrl: v.optional(v.string()),
+    photoStorageId: v.optional(v.id("_storage")),
+    repairHistory: v.optional(
+      v.array(
+        v.object({
+          orderId: v.string(),
+          orderCode: v.string(),
+          date: v.string(),
+          mechanicName: v.string(),
+          mileage: v.string(),
+          faultCode: v.string(),
+          symptoms: v.string(),
+          rootCause: v.string(),
+          recommendedParts: v.string(),
+          status: v.string(),
+          totalCost: v.number(),
+          damagedPartStorageId: v.optional(v.id("_storage")),
+          newPartStorageId: v.optional(v.id("_storage")),
+          truckPhotoStorageId: v.optional(v.id("_storage")),
+        })
+      )
+    ),
   }).index("by_unit", ["unitNumber"]),
 
   serviceRequests: defineTable({
@@ -44,15 +64,11 @@ export default defineSchema({
     truckNumber: v.string(),
     location: v.string(),
     faultDescription: v.string(),
-    status: v.union(
-      v.literal("Solicitud Nueva"),
-      v.literal("Convertida a Orden"),
-      v.literal("Cancelada")
-    ),
+    status: v.string(),
+    createdAt: v.string(),
     assignedMechanic: v.optional(v.id("users")),
     truckId: v.optional(v.id("trucks")),
     workOrderId: v.optional(v.id("workOrders")),
-    createdAt: v.string(),
   }),
 
   workOrders: defineTable({
@@ -70,6 +86,9 @@ export default defineSchema({
     ),
     faultDescription: v.string(),
     faultCode: v.optional(v.string()),
+    laborCost: v.number(),
+    totalCost: v.number(),
+    invoicedId: v.optional(v.id("invoices")),
     technicalReport: v.optional(
       v.object({
         mechanicName: v.string(),
@@ -85,9 +104,24 @@ export default defineSchema({
         updatedAt: v.string(),
       })
     ),
-    laborCost: v.number(),
-    totalCost: v.number(),
-    invoicedId: v.optional(v.id("invoices")),
+  }),
+
+  inventory: defineTable({
+    sku: v.string(),
+    partName: v.string(),
+    category: v.string(),
+    compatibleVehicle: v.string(),
+    stockQty: v.number(),
+    minAlert: v.number(),
+    unitPrice: v.number(),
+    photoStorageId: v.optional(v.id("_storage")),
+  }),
+
+  orderParts: defineTable({
+    workOrderId: v.id("workOrders"),
+    inventoryId: v.id("inventory"),
+    quantityUsed: v.number(),
+    priceAtMoment: v.number(),
   }),
 
   invoices: defineTable({
@@ -105,27 +139,9 @@ export default defineSchema({
       })
     ),
     totalAmount: v.number(),
-    status: v.union(v.literal("Pendiente de Cobro"), v.literal("Pagada")),
+    status: v.string(),
     notes: v.optional(v.string()),
     createdAt: v.string(),
     paidAt: v.optional(v.string()),
-  }),
-
-  inventory: defineTable({
-    sku: v.string(),
-    partName: v.string(),
-    category: v.string(),
-    compatibleVehicle: v.optional(v.string()),
-    photoStorageId: v.optional(v.id("_storage")),
-    stockQty: v.number(),
-    minAlert: v.number(),
-    unitPrice: v.number(),
-  }),
-
-  orderParts: defineTable({
-    workOrderId: v.id("workOrders"),
-    inventoryId: v.id("inventory"),
-    quantityUsed: v.number(),
-    priceAtMoment: v.number(),
   }),
 });
