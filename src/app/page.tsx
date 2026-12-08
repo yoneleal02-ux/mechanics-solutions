@@ -35,6 +35,8 @@ import {
   Receipt,
   Printer,
   Send,
+  MessageSquare,
+  Filter,
 } from "lucide-react";
 
 const LOCATIONS = [
@@ -67,6 +69,7 @@ type TabType =
   | "orders"
   | "inventory"
   | "clientPortal"
+  | "fleet"
   | "adminClients"
   | "adminMechanics"
   | "adminReports"
@@ -154,6 +157,7 @@ function MechanicsSolutionsDashboard() {
   const createOrder = useMutation(api.shop.createWorkOrder);
   const createServiceRequest = useMutation(api.shop.createServiceRequest);
   const updateOrder = useMutation(api.shop.updateWorkOrder);
+  const updateClientDecision = useMutation(api.shop.updateClientOrderDecision);
   const addInventoryPart = useMutation(api.shop.addInventoryPart);
   const updateInventoryPart = useMutation(api.shop.updateInventoryPart);
   const consumePart = useMutation(api.shop.consumePart);
@@ -166,8 +170,17 @@ function MechanicsSolutionsDashboard() {
 
   const [activeTab, setActiveTab] = useState<TabType>("dashboard");
   const [search, setSearch] = useState("");
+  const [companyFilter, setCompanyFilter] = useState("ALL");
+  const [mechanicFilter, setMechanicFilter] = useState("ALL");
   const [mobileMenu, setMobileMenu] = useState(false);
   const [selectedClientTruckId, setSelectedClientTruckId] = useState<
+    string | null
+  >(null);
+
+  const [clientCommentsDraft, setClientCommentsDraft] = useState<
+    Record<string, string>
+  >({});
+  const [savingDecisionOrderId, setSavingDecisionOrderId] = useState<
     string | null
   >(null);
 
@@ -407,6 +420,43 @@ function MechanicsSolutionsDashboard() {
   ) => {
     event.preventDefault();
     if (!editingOrder?.truck) return;
+
+    const initialSheet =
+      !editingOrder.truck.repairHistory ||
+      editingOrder.truck.repairHistory.length === 0;
+
+    const requiredFields: Array<[string, string]> = [
+      ["Marca y modelo", techMakeModel],
+      ["VIN", techVin],
+      ["Placa", techPlate],
+      ["Año", techYear],
+      ["Motor", techEngine],
+      ["Millaje", techMileage],
+      ["Mecánico", techMechanic],
+      ["Síntomas reportados", techSymptoms],
+      ["Diagnóstico / causa raíz", techRootCause],
+    ];
+
+    if (initialSheet) {
+      const missing = requiredFields
+        .filter(([, value]) => !value.trim())
+        .map(([label]) => label);
+      if (!truckPhotoFile && !editingOrder.truck.resolvedPhoto) {
+        missing.push("Foto del camión");
+      }
+      if (missing.length > 0) {
+        alert(
+          `Para registrar la ficha técnica inicial debes completar: ${missing.join(
+            ", "
+          )}.`
+        );
+        return;
+      }
+    } else if (!techSymptoms.trim() || !techRootCause.trim()) {
+      alert("Completa los síntomas y el diagnóstico de esta reparación.");
+      return;
+    }
+
     setSavingTech(true);
 
     try {
@@ -460,6 +510,33 @@ function MechanicsSolutionsDashboard() {
       );
     } finally {
       setSavingTech(false);
+    }
+  };
+
+  const handleClientDecision = async (
+    orderId: Id<"workOrders">,
+    approvalStatus: "Pendiente" | "Aprobada" | "Con Observación",
+    customComment?: string
+  ) => {
+    setSavingDecisionOrderId(orderId);
+    try {
+      const commentToSave =
+        customComment !== undefined
+          ? customComment
+          : clientCommentsDraft[orderId] ?? "";
+      await updateClientDecision({
+        orderId,
+        approvalStatus,
+        comment: commentToSave,
+      });
+    } catch (error) {
+      alert(
+        error instanceof Error
+          ? error.message
+          : "No se pudo guardar tu respuesta."
+      );
+    } finally {
+      setSavingDecisionOrderId(null);
     }
   };
 
@@ -567,19 +644,63 @@ function MechanicsSolutionsDashboard() {
     }
   };
 
+  const companyOptions = useMemo(() => {
+    const names = new Set<string>(Object.values(FLEET_USERNAMES));
+    if (data) {
+      for (const c of data.clients) {
+        if (c.companyName?.trim()) names.add(c.companyName.trim());
+        else if (c.name?.trim()) names.add(c.name.trim());
+      }
+    }
+    return Array.from(names);
+  }, [data]);
+
+  const mechanicOptions = useMemo(() => {
+    const names = new Set<string>(["Marvin", "Jorjand"]);
+    if (data) {
+      for (const m of data.mechanics) {
+        if (m.name?.trim()) names.add(m.name.trim());
+      }
+    }
+    return Array.from(names);
+  }, [data]);
+
   const filteredOrders = useMemo(() => {
     if (!data) return [];
     const term = search.toLowerCase();
+
     return data.workOrders.filter((order) => {
-      return (
+      const matchesSearch =
+        !term ||
         order.orderCode.toLowerCase().includes(term) ||
         order.truck?.unitNumber.toLowerCase().includes(term) ||
         order.truck?.makeModel.toLowerCase().includes(term) ||
         order.faultDescription.toLowerCase().includes(term) ||
-        order.client?.name.toLowerCase().includes(term)
-      );
+        (order.client?.companyName || order.client?.name || "")
+          .toLowerCase()
+          .includes(term);
+
+      const orderCompany = (
+        order.client?.companyName ||
+        order.client?.name ||
+        ""
+      ).toLowerCase();
+      const matchesCompany =
+        companyFilter === "ALL" ||
+        orderCompany === companyFilter.toLowerCase() ||
+        orderCompany.includes(companyFilter.toLowerCase());
+
+      const assignedMechNames = [
+        ...order.mechanics.map((m) => (m?.name || "").toLowerCase()),
+        (order.technicalReport?.mechanicName || "").toLowerCase(),
+      ].filter(Boolean);
+      const matchesMechanic =
+        mechanicFilter === "ALL" ||
+        assignedMechNames.some((n) => n.includes(mechanicFilter.toLowerCase()));
+
+      return matchesSearch && matchesCompany && matchesMechanic;
     });
-  }, [data, search]);
+  }, [data, search, companyFilter, mechanicFilter]);
 
   const myRepairedTrucks = useMemo(() => {
     if (!data) return [];
@@ -592,6 +713,11 @@ function MechanicsSolutionsDashboard() {
       (t) =>
         t.ownerId === data.currentUser?._id || myOrderTruckIds.has(t._id)
     );
+  }, [data]);
+
+  const myClientOrders = useMemo(() => {
+    if (!data) return [];
+    return data.workOrders.filter((o) => o.clientId === data.currentUser?._id);
   }, [data]);
 
   if (data === undefined || !data.currentUser) {
@@ -624,7 +750,9 @@ function MechanicsSolutionsDashboard() {
 
   const allowedMechanicTabs: TabType[] = ["orders", "bays", "inventory"];
   const effectiveTab: TabType = isClient
-    ? "clientPortal"
+    ? activeTab === "fleet"
+      ? "fleet"
+      : "clientPortal"
     : isMechanic
     ? allowedMechanicTabs.includes(activeTab)
       ? activeTab
@@ -637,13 +765,18 @@ function MechanicsSolutionsDashboard() {
     (clerkEmailPrefix ? FLEET_USERNAMES[clerkEmailPrefix] : undefined) ||
     data.currentUser.name;
 
+  const isInitialTechnicalSheet =
+    !editingOrder?.truck?.repairHistory ||
+    editingOrder.truck.repairHistory.length === 0;
+
   const mechanicTodayOrders = useMemo(() => {
     const activeToday = filteredOrders.filter((o) => o.status !== "Listo");
+    if (mechanicFilter !== "ALL") return activeToday;
     const assignedToMe = activeToday.filter((o) =>
       o.mechanics.some((m) => m?._id === data.currentUser?._id)
     );
     return assignedToMe.length > 0 ? assignedToMe : activeToday;
-  }, [filteredOrders, data.currentUser?._id]);
+  }, [filteredOrders, mechanicFilter, data.currentUser?._id]);
 
   const displayedOrders = isMechanic ? mechanicTodayOrders : filteredOrders;
 
@@ -679,12 +812,23 @@ function MechanicsSolutionsDashboard() {
     return styles[status] || "bg-slate-100 text-slate-600";
   };
 
+  const approvalBadge = (approval?: string) => {
+    if (approval === "Aprobada") return "bg-emerald-100 text-emerald-700";
+    if (approval === "Con Observación") return "bg-amber-100 text-amber-700";
+    return "bg-slate-100 text-slate-600";
+  };
+
   const navItems = isClient
     ? [
         {
           id: "clientPortal" as const,
           label: "Nueva Orden",
           icon: UserCheck,
+        },
+        {
+          id: "fleet" as const,
+          label: "Mi Flota",
+          icon: Truck,
         },
       ]
     : isMechanic
@@ -741,6 +885,7 @@ function MechanicsSolutionsDashboard() {
     clientPortal: isClient
       ? `Bienvenido, ${activeFleetName}`
       : "Portal del cliente",
+    fleet: "Mi Flota",
     adminClients: "Compañías y Clientes",
     adminMechanics: "Equipo, usuarios y roles",
     adminReports: "Facturación y Reportes",
@@ -1222,30 +1367,80 @@ function MechanicsSolutionsDashboard() {
             </div>
           )}
 
-          {/* ORDERS / TAREAS DE HOY */}
+          {/* ORDERS / TAREAS DE HOY + FILTROS RÁPIDOS */}
           {effectiveTab === "orders" && (
             <section className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden animate-fade-in">
-              <div className="p-5 border-b border-slate-100 flex flex-wrap justify-between items-center gap-3">
-                <div>
-                  <h3 className="font-black text-lg">
-                    {isMechanic ? "Mis tareas de hoy" : "Registro de órdenes"}
-                  </h3>
-                  <p className="text-xs text-slate-500 mt-1">
-                    {displayedOrders.length} resultados · Haz clic en
-                    &ldquo;Ficha y Fotos&rdquo; para abrir la ficha técnica de
-                    la unidad.
-                  </p>
+              <div className="p-5 border-b border-slate-100 space-y-4">
+                <div className="flex flex-wrap justify-between items-center gap-3">
+                  <div>
+                    <h3 className="font-black text-lg">
+                      {isMechanic ? "Mis tareas de hoy" : "Registro de órdenes"}
+                    </h3>
+                    <p className="text-xs text-slate-500 mt-1">
+                      {displayedOrders.length} resultados · Filtra por compañía
+                      contratista o mecánico.
+                    </p>
+                  </div>
+
+                  {isAdmin && (
+                    <button
+                      onClick={() => setShowNewOrder(true)}
+                      className="bg-blue-600 text-white rounded-xl px-4 py-2.5 text-sm font-bold flex gap-2 items-center"
+                    >
+                      <Plus className="w-4 h-4" />
+                      Crear orden
+                    </button>
+                  )}
                 </div>
 
-                {isAdmin && (
-                  <button
-                    onClick={() => setShowNewOrder(true)}
-                    className="bg-blue-600 text-white rounded-xl px-4 py-2.5 text-sm font-bold flex gap-2 items-center"
+                <div className="flex flex-wrap items-center gap-3 bg-slate-50 border border-slate-200 rounded-xl p-3">
+                  <div className="flex items-center gap-1.5 text-xs font-bold text-slate-600">
+                    <Filter className="w-4 h-4 text-blue-600" />
+                    Filtros rápidos:
+                  </div>
+
+                  <select
+                    value={companyFilter}
+                    onChange={(e) => setCompanyFilter(e.target.value)}
+                    className="bg-white border border-slate-200 rounded-lg px-3 py-1.5 text-xs font-bold text-slate-800"
                   >
-                    <Plus className="w-4 h-4" />
-                    Crear orden
-                  </button>
-                )}
+                    <option value="ALL">Todas las compañías (7 flotas)</option>
+                    {companyOptions.map((company) => (
+                      <option key={company} value={company}>
+                        {company}
+                      </option>
+                    ))}
+                  </select>
+
+                  <select
+                    value={mechanicFilter}
+                    onChange={(e) => setMechanicFilter(e.target.value)}
+                    className="bg-white border border-slate-200 rounded-lg px-3 py-1.5 text-xs font-bold text-slate-800"
+                  >
+                    <option value="ALL">Todos los mecánicos</option>
+                    {mechanicOptions.map((mech) => (
+                      <option key={mech} value={mech}>
+                        Mecánico: {mech}
+                      </option>
+                    ))}
+                  </select>
+
+                  {(companyFilter !== "ALL" ||
+                    mechanicFilter !== "ALL" ||
+                    search.trim() !== "") && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCompanyFilter("ALL");
+                        setMechanicFilter("ALL");
+                        setSearch("");
+                      }}
+                      className="text-xs font-bold text-blue-600 hover:underline ml-auto"
+                    >
+                      Limpiar filtros
+                    </button>
+                  )}
+                </div>
               </div>
 
               <div className="overflow-x-auto">
@@ -1256,7 +1451,7 @@ function MechanicsSolutionsDashboard() {
                       <th className="p-4">Vehículo</th>
                       <th className="p-4">Cliente</th>
                       <th className="p-4">Mecánico</th>
-                      <th className="p-4">Descripción</th>
+                      <th className="p-4">Descripción / Nota Cliente</th>
                       <th className="p-4">Estado</th>
                       {isAdmin && <th className="p-4">Costo</th>}
                       <th className="p-4">Acciones</th>
@@ -1320,16 +1515,32 @@ function MechanicsSolutionsDashboard() {
                             </select>
                           ) : (
                             <span className="text-xs font-bold text-slate-700">
-                              {order.mechanics[0]?.name || "Asignado"}
+                              {order.mechanics[0]?.name ||
+                                order.technicalReport?.mechanicName ||
+                                "Asignado"}
                             </span>
                           )}
                         </td>
 
-                        <td className="p-4 max-w-[220px]">
+                        <td className="p-4 max-w-[260px] space-y-1">
                           <p className="truncate">{order.faultDescription}</p>
                           {order.faultCode && (
                             <p className="text-xs text-amber-600">
                               {order.faultCode}
+                            </p>
+                          )}
+                          {order.clientApprovalStatus && (
+                            <span
+                              className={`inline-block px-2 py-0.5 rounded-full text-[10px] font-bold ${approvalBadge(
+                                order.clientApprovalStatus
+                              )}`}
+                            >
+                              Cliente: {order.clientApprovalStatus}
+                            </span>
+                          )}
+                          {order.clientComment && (
+                            <p className="text-[11px] text-blue-700 bg-blue-50 border border-blue-100 rounded-lg px-2 py-1">
+                              {order.clientComment}
                             </p>
                           )}
                         </td>
@@ -1712,6 +1923,238 @@ function MechanicsSolutionsDashboard() {
             </section>
           )}
 
+          {/* MI FLOTA DEL CLIENTE */}
+          {effectiveTab === "fleet" && isClient && (
+            <section className="space-y-6 animate-fade-in">
+              <div className="rounded-2xl bg-gradient-to-r from-[#061a3b] to-blue-700 p-6 md:p-8 text-white shadow-sm">
+                <div className="flex flex-wrap items-center justify-between gap-4">
+                  <div>
+                    <p className="text-xs font-bold uppercase tracking-widest text-blue-200">
+                      MechanicsSolutions / Fleet
+                    </p>
+                    <h2 className="text-2xl md:text-3xl font-black mt-2">
+                      Mi Flota
+                    </h2>
+                    <p className="text-sm text-blue-100 mt-2">
+                      Todos los camiones registrados para {activeFleetName}.
+                      Cada unidad conserva su propia ficha técnica e historial.
+                    </p>
+                  </div>
+                  <div className="rounded-2xl bg-white/10 border border-white/20 px-5 py-4 min-w-28 text-center">
+                    <p className="text-3xl font-black">
+                      {myRepairedTrucks.length}
+                    </p>
+                    <p className="text-xs text-blue-100">Unidades registradas</p>
+                  </div>
+                </div>
+              </div>
+
+              {myRepairedTrucks.length === 0 ? (
+                <div className="bg-white rounded-2xl border border-slate-200 p-10 text-center">
+                  <Truck className="w-12 h-12 text-blue-500 mx-auto mb-3" />
+                  <h3 className="font-black text-lg text-slate-900">
+                    Tu flota aparecerá aquí
+                  </h3>
+                  <p className="text-sm text-slate-500 mt-2 max-w-lg mx-auto">
+                    Cuando el taller complete la ficha técnica inicial de un
+                    camión, la unidad quedará registrada aquí automáticamente.
+                  </p>
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 xl:grid-cols-2 gap-5">
+                  {myRepairedTrucks.map((truck) => {
+                    const latestOrder = data.workOrders.find(
+                      (o) => o.truckId === truck._id
+                    );
+                    const isSelected = selectedClientTruckId === truck._id;
+                    const historyItems = truck.repairHistory?.length
+                      ? truck.repairHistory
+                      : latestOrder?.technicalReport
+                      ? [
+                          {
+                            orderId: String(latestOrder._id),
+                            orderCode: latestOrder.orderCode,
+                            date:
+                              latestOrder.technicalReport.updatedAt ||
+                              "Reciente",
+                            mechanicName:
+                              latestOrder.technicalReport.mechanicName ||
+                              "Taller",
+                            mileage: truck.mileage || "—",
+                            faultCode: latestOrder.faultCode || "",
+                            symptoms:
+                              latestOrder.technicalReport.symptoms ||
+                              latestOrder.faultDescription,
+                            rootCause:
+                              latestOrder.technicalReport.rootCause ||
+                              latestOrder.faultDescription,
+                            recommendedParts:
+                              latestOrder.technicalReport.recommendedParts ||
+                              "—",
+                            status: latestOrder.status,
+                            totalCost: latestOrder.totalCost,
+                            newPartUrl: latestOrder.newPartUrl,
+                            damagedPartUrl: latestOrder.damagedPartUrl,
+                            truckPhotoUrl: truck.resolvedPhoto,
+                          },
+                        ]
+                      : [];
+
+                    return (
+                      <article
+                        key={truck._id}
+                        className="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-sm"
+                      >
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setSelectedClientTruckId(
+                              isSelected ? null : truck._id
+                            )
+                          }
+                          className="w-full text-left group"
+                        >
+                          <div className="relative h-48 bg-slate-100 overflow-hidden">
+                            <img
+                              src={getTruckImage(truck)}
+                              alt={`Camión ${truck.unitNumber}`}
+                              className="w-full h-full object-cover group-hover:scale-[1.02] transition duration-300"
+                            />
+                            <span className="absolute top-3 left-3 bg-[#061a3b]/90 text-white text-xs font-bold px-3 py-1.5 rounded-lg">
+                              UNIDAD {truck.unitNumber}
+                            </span>
+                            <span className="absolute top-3 right-3 bg-white/95 text-blue-700 text-xs font-bold px-3 py-1.5 rounded-lg">
+                              {isSelected ? "Cerrar ficha" : "Ver ficha"}
+                            </span>
+                          </div>
+                          <div className="p-5 flex items-center justify-between gap-3">
+                            <div>
+                              <h3 className="font-black text-lg text-slate-900">
+                                {truck.makeModel || "Camión comercial"}{" "}
+                                {truck.year ? `· ${truck.year}` : ""}
+                              </h3>
+                              <p className="text-xs text-slate-500 mt-1">
+                                VIN: {truck.vin || "Pendiente"} · Placa:{" "}
+                                {truck.plate || "Pendiente"}
+                              </p>
+                            </div>
+                            <div className="shrink-0 rounded-xl bg-blue-50 text-blue-700 p-3">
+                              <Truck className="w-5 h-5" />
+                            </div>
+                          </div>
+                        </button>
+
+                        {isSelected && (
+                          <div className="border-t border-slate-100 p-5 space-y-5 bg-slate-50/60">
+                            <div>
+                              <h4 className="font-black text-sm text-slate-900 mb-3">
+                                Ficha técnica de la unidad
+                              </h4>
+                              <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
+                                {[
+                                  ["Unidad", truck.unitNumber],
+                                  ["Marca / Modelo", truck.makeModel],
+                                  ["Año", truck.year],
+                                  ["VIN", truck.vin],
+                                  ["Placa", truck.plate],
+                                  ["Motor", truck.engine],
+                                  ["Millaje", truck.mileage],
+                                  ["Ubicación", truck.location],
+                                ].map(([label, value]) => (
+                                  <div
+                                    key={label}
+                                    className="rounded-xl bg-white border border-slate-200 p-3"
+                                  >
+                                    <p className="text-[10px] uppercase tracking-wide text-slate-400 font-bold">
+                                      {label}
+                                    </p>
+                                    <p className="text-sm font-bold text-slate-800 mt-1 break-words">
+                                      {value || "—"}
+                                    </p>
+                                  </div>
+                                ))}
+                              </div>
+                            </div>
+
+                            <div>
+                              <h4 className="font-black text-sm text-slate-900 mb-3">
+                                Historial de reparaciones ({historyItems.length})
+                              </h4>
+                              {historyItems.length === 0 ? (
+                                <p className="text-sm text-slate-500 bg-white border border-slate-200 rounded-xl p-4">
+                                  La ficha inicial está registrada. Las
+                                  reparaciones aparecerán aquí conforme se
+                                  completen nuevos servicios.
+                                </p>
+                              ) : (
+                                historyItems.map((rep, idx) => (
+                                  <div
+                                    key={`${rep.orderCode || "servicio"}-${idx}`}
+                                    className="bg-white border border-slate-200 rounded-xl p-4 mb-3 space-y-3"
+                                  >
+                                    <div className="flex flex-wrap justify-between gap-2">
+                                      <p className="font-black text-sm text-blue-700">
+                                        {rep.orderCode ||
+                                          `Servicio ${idx + 1}`}
+                                      </p>
+                                      <span className="text-xs text-slate-500">
+                                        {rep.date || "Fecha no disponible"}
+                                      </span>
+                                    </div>
+                                    <p className="text-xs text-slate-700">
+                                      <strong>Trabajo realizado:</strong>{" "}
+                                      {rep.rootCause || rep.symptoms || "—"}
+                                    </p>
+                                    <p className="text-xs text-slate-700">
+                                      <strong>Piezas:</strong>{" "}
+                                      {rep.recommendedParts || "—"}
+                                    </p>
+                                    <p className="text-xs text-slate-500">
+                                      Mecánico: {rep.mechanicName || "Taller"} ·
+                                      Millaje:{" "}
+                                      {rep.mileage || truck.mileage || "—"}
+                                    </p>
+                                    {(rep.truckPhotoUrl ||
+                                      rep.damagedPartUrl ||
+                                      rep.newPartUrl) && (
+                                      <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
+                                        {rep.truckPhotoUrl && (
+                                          <img
+                                            src={rep.truckPhotoUrl}
+                                            alt="Camión"
+                                            className="w-full h-28 object-cover rounded-lg border"
+                                          />
+                                        )}
+                                        {rep.damagedPartUrl && (
+                                          <img
+                                            src={rep.damagedPartUrl}
+                                            alt="Pieza reemplazada"
+                                            className="w-full h-28 object-cover rounded-lg border border-red-200"
+                                          />
+                                        )}
+                                        {rep.newPartUrl && (
+                                          <img
+                                            src={rep.newPartUrl}
+                                            alt="Pieza nueva"
+                                            className="w-full h-28 object-cover rounded-lg border border-emerald-200"
+                                          />
+                                        )}
+                                      </div>
+                                    )}
+                                  </div>
+                                ))
+                              )}
+                            </div>
+                          </div>
+                        )}
+                      </article>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
+          )}
+
           {/* CLIENT PORTAL */}
           {effectiveTab === "clientPortal" && (isClient || isAdmin) && (
             <section className="space-y-6 animate-fade-in">
@@ -1790,7 +2233,125 @@ function MechanicsSolutionsDashboard() {
                     </form>
                   </div>
 
-                  {/* MIS CAMIONES REPARADOS + FICHA TÉCNICA + HISTORIAL DE REPARACIONES */}
+                  {/* APROBACIÓN DE REPARACIONES Y COMENTARIOS DEL CLIENTE */}
+                  {myClientOrders.length > 0 && (
+                    <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm space-y-4">
+                      <div>
+                        <h3 className="font-black text-lg text-slate-900">
+                          Aprobación de Reparaciones y Comentarios
+                        </h3>
+                        <p className="text-xs text-slate-500 mt-1">
+                          Revisa el diagnóstico de tus unidades y aprueba la
+                          reparación o deja una observación para el taller.
+                        </p>
+                      </div>
+
+                      <div className="space-y-4">
+                        {myClientOrders.map((order) => {
+                          const currentComment =
+                            clientCommentsDraft[order._id] !== undefined
+                              ? clientCommentsDraft[order._id]
+                              : order.clientComment || "";
+                          const approval =
+                            order.clientApprovalStatus || "Pendiente";
+
+                          return (
+                            <div
+                              key={order._id}
+                              className="rounded-2xl border border-slate-200 p-4 bg-slate-50/50 space-y-3"
+                            >
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <div>
+                                  <span className="font-black text-sm text-blue-700">
+                                    {order.orderCode} · Unidad{" "}
+                                    {order.truck?.unitNumber || "—"}
+                                  </span>
+                                  <p className="text-xs text-slate-600 mt-0.5">
+                                    {order.technicalReport?.rootCause ||
+                                      order.faultDescription}
+                                  </p>
+                                </div>
+
+                                <div className="flex items-center gap-2">
+                                  <span
+                                    className={`px-2.5 py-1 rounded-full text-xs font-bold ${statusBadge(
+                                      order.status
+                                    )}`}
+                                  >
+                                    {order.status}
+                                  </span>
+                                  <span
+                                    className={`px-2.5 py-1 rounded-full text-xs font-bold ${approvalBadge(
+                                      approval
+                                    )}`}
+                                  >
+                                    {approval}
+                                  </span>
+                                </div>
+                              </div>
+
+                              <div className="flex flex-col sm:flex-row gap-2">
+                                <div className="relative flex-1">
+                                  <MessageSquare className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                                  <input
+                                    value={currentComment}
+                                    onChange={(e) =>
+                                      setClientCommentsDraft((prev) => ({
+                                        ...prev,
+                                        [order._id]: e.target.value,
+                                      }))
+                                    }
+                                    placeholder="Escribe un comentario o instrucción para el mecánico..."
+                                    className="w-full bg-white border border-slate-200 rounded-xl pl-9 pr-3 py-2 text-xs"
+                                  />
+                                </div>
+
+                                <div className="flex gap-2">
+                                  <button
+                                    type="button"
+                                    disabled={
+                                      savingDecisionOrderId === order._id
+                                    }
+                                    onClick={() =>
+                                      handleClientDecision(
+                                        order._id,
+                                        "Aprobada",
+                                        currentComment
+                                      )
+                                    }
+                                    className="bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-300 text-white rounded-xl px-4 py-2 text-xs font-bold whitespace-nowrap"
+                                  >
+                                    {savingDecisionOrderId === order._id
+                                      ? "Guardando..."
+                                      : "Aprobar reparación"}
+                                  </button>
+
+                                  <button
+                                    type="button"
+                                    disabled={
+                                      savingDecisionOrderId === order._id
+                                    }
+                                    onClick={() =>
+                                      handleClientDecision(
+                                        order._id,
+                                        "Con Observación",
+                                        currentComment
+                                      )
+                                    }
+                                    className="bg-amber-500 hover:bg-amber-600 disabled:bg-slate-300 text-white rounded-xl px-3.5 py-2 text-xs font-bold whitespace-nowrap"
+                                  >
+                                    Enviar comentario
+                                  </button>
+                                </div>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* MIS CAMIONES REPARADOS */}
                   <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm space-y-5">
                     <div>
                       <h3 className="font-black text-lg text-slate-900">
@@ -1821,6 +2382,7 @@ function MechanicsSolutionsDashboard() {
                               : latestOrder
                               ? [
                                   {
+                                    orderId: String(latestOrder._id),
                                     orderCode: latestOrder.orderCode,
                                     date:
                                       latestOrder.technicalReport?.updatedAt ||
@@ -1830,6 +2392,9 @@ function MechanicsSolutionsDashboard() {
                                         ?.mechanicName || "Taller",
                                     mileage: truck.mileage || "—",
                                     faultCode: latestOrder.faultCode || "",
+                                    symptoms:
+                                      latestOrder.technicalReport?.symptoms ||
+                                      latestOrder.faultDescription,
                                     rootCause:
                                       latestOrder.technicalReport?.rootCause ||
                                       latestOrder.faultDescription,
@@ -1837,6 +2402,7 @@ function MechanicsSolutionsDashboard() {
                                       latestOrder.technicalReport
                                         ?.recommendedParts || "—",
                                     status: latestOrder.status,
+                                    totalCost: latestOrder.totalCost,
                                     newPartUrl: latestOrder.newPartUrl,
                                     damagedPartUrl: latestOrder.damagedPartUrl,
                                     truckPhotoUrl: truck.resolvedPhoto,
@@ -1929,7 +2495,7 @@ function MechanicsSolutionsDashboard() {
 
                                         <p className="text-xs text-slate-800">
                                           <strong>Reparación realizada:</strong>{" "}
-                                          {rep.rootCause}
+                                          {rep.rootCause || rep.symptoms || "—"}
                                         </p>
                                         <p className="text-xs text-slate-700">
                                           <strong>Piezas colocadas:</strong>{" "}
@@ -2109,13 +2675,24 @@ function MechanicsSolutionsDashboard() {
                                 <p className="font-black text-blue-700">
                                   {order.orderCode}
                                 </p>
-                                <span
-                                  className={`rounded-full px-3 py-1 text-xs font-bold ${statusBadge(
-                                    order.status
-                                  )}`}
-                                >
-                                  {order.status}
-                                </span>
+                                <div className="flex items-center gap-2">
+                                  {order.clientApprovalStatus && (
+                                    <span
+                                      className={`rounded-full px-3 py-1 text-xs font-bold ${approvalBadge(
+                                        order.clientApprovalStatus
+                                      )}`}
+                                    >
+                                      {order.clientApprovalStatus}
+                                    </span>
+                                  )}
+                                  <span
+                                    className={`rounded-full px-3 py-1 text-xs font-bold ${statusBadge(
+                                      order.status
+                                    )}`}
+                                  >
+                                    {order.status}
+                                  </span>
+                                </div>
                               </div>
 
                               <div className="flex items-center gap-3">
@@ -2132,6 +2709,12 @@ function MechanicsSolutionsDashboard() {
                                   <p className="text-xs text-slate-600 mt-0.5">
                                     {order.faultDescription}
                                   </p>
+                                  {order.clientComment && (
+                                    <p className="text-xs text-blue-700 font-semibold mt-1">
+                                      Comentario del cliente:{" "}
+                                      {order.clientComment}
+                                    </p>
+                                  )}
                                 </div>
                               </div>
 
@@ -2938,12 +3521,12 @@ function MechanicsSolutionsDashboard() {
 
       {/* MODAL FICHA TÉCNICA REDISEÑADO + FOTOS TÁCTILES PARA TELÉFONO */}
       {editingOrder && editingOrder.truck && (
-        <div className="fixed inset-0 z-50 bg-slate-950/75 flex items-center justify-center p-3 overflow-y-auto">
+        <div className="fixed inset-0 z-50 bg-[#061a3b]/80 backdrop-blur-sm flex items-center justify-center p-2 md:p-5 overflow-y-auto">
           <form
             onSubmit={handleSaveTechnicalSheet}
-            className="bg-[#f8fafc] rounded-3xl shadow-2xl w-full max-w-4xl my-5 overflow-hidden border border-slate-200"
+            className="bg-[#f4f7fc] rounded-[28px] shadow-[0_30px_100px_rgba(2,12,32,.4)] w-full max-w-6xl my-3 overflow-hidden border border-white/30"
           >
-            <div className="bg-[#061a3b] text-white px-6 py-5 flex items-center justify-between gap-4">
+            <div className="bg-gradient-to-r from-[#061a3b] via-[#0a2b5d] to-[#0866df] text-white px-6 md:px-8 py-6 flex items-center justify-between gap-4">
               <div>
                 <div className="flex items-center gap-2">
                   <span className="bg-blue-500/20 border border-blue-400/40 text-blue-200 text-[11px] font-bold px-2.5 py-0.5 rounded-full">
@@ -2968,7 +3551,27 @@ function MechanicsSolutionsDashboard() {
               </button>
             </div>
 
-            <div className="p-5 md:p-6 space-y-5 max-h-[80vh] overflow-y-auto">
+            <div className="p-4 md:p-7 space-y-5 max-h-[78vh] overflow-y-auto">
+              <div className="rounded-2xl bg-blue-50 border border-blue-100 px-4 py-3 flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <p className="text-sm font-black text-[#0b2854]">
+                    {isInitialTechnicalSheet
+                      ? "Registro inicial del vehículo"
+                      : "Actualización de servicio"}
+                  </p>
+                  <p className="text-xs text-slate-600 mt-0.5">
+                    {isInitialTechnicalSheet
+                      ? "Completa los datos obligatorios para crear el expediente permanente de esta unidad."
+                      : "Los datos del vehículo se conservan; esta reparación se agregará al historial."}
+                  </p>
+                </div>
+                <span className="rounded-full bg-white border border-blue-200 text-blue-700 px-3 py-1 text-[11px] font-extrabold">
+                  {isInitialTechnicalSheet
+                    ? "FICHA INICIAL"
+                    : "SERVICIO POSTERIOR"}
+                </span>
+              </div>
+
               <div className="bg-white rounded-2xl border border-slate-200 p-4 md:p-5 shadow-sm space-y-4">
                 <div className="flex items-center justify-between border-b border-slate-100 pb-3">
                   <h4 className="font-black text-sm uppercase tracking-wider text-slate-800">
@@ -3245,7 +3848,7 @@ function MechanicsSolutionsDashboard() {
               </div>
             </div>
 
-            <div className="bg-white border-t border-slate-200 px-6 py-4 flex gap-3">
+            <div className="bg-white border-t border-slate-200 px-5 md:px-7 py-4 flex gap-3 sticky bottom-0">
               <button
                 type="button"
                 onClick={() => setEditingOrder(null)}
@@ -3256,7 +3859,7 @@ function MechanicsSolutionsDashboard() {
               <button
                 type="submit"
                 disabled={savingTech}
-                className="flex-1 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:bg-slate-300 text-white py-3 text-sm font-bold shadow"
+                className="flex-1 rounded-xl bg-gradient-to-r from-blue-600 to-blue-700 hover:from-blue-700 hover:to-blue-800 disabled:bg-slate-300 text-white py-3.5 text-sm font-extrabold shadow-lg shadow-blue-200 transition"
               >
                 {savingTech ? "Guardando..." : "Guardar Ficha Técnica"}
               </button>

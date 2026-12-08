@@ -649,6 +649,7 @@ export const convertRequestToOrder = mutation({
       faultDescription: `${req.faultDescription} (Ubicación reportada: ${req.location})`,
       laborCost: 150,
       totalCost: 150,
+      clientApprovalStatus: "Pendiente",
     });
 
     await ctx.db.patch(req._id, {
@@ -832,6 +833,7 @@ export const createWorkOrder = mutation({
       faultCode: args.faultCode,
       laborCost: 150,
       totalCost: 150,
+      clientApprovalStatus: "Pendiente",
     });
   },
 });
@@ -855,6 +857,39 @@ export const updateWorkOrder = mutation({
     if (args.status) updates.status = args.status;
     if (args.mechanicId) updates.assignedMechanics = [args.mechanicId];
     await ctx.db.patch(args.orderId, updates);
+  },
+});
+
+export const updateClientOrderDecision = mutation({
+  args: {
+    orderId: v.id("workOrders"),
+    approvalStatus: v.union(
+      v.literal("Pendiente"),
+      v.literal("Aprobada"),
+      v.literal("Con Observación")
+    ),
+    comment: v.optional(v.string()),
+  },
+  handler: async (ctx, args) => {
+    const identity = await ctx.auth.getUserIdentity();
+    if (!identity) throw new Error("No autenticado");
+
+    const order = await ctx.db.get(args.orderId);
+    if (!order) throw new Error("Orden no encontrada");
+
+    await ctx.db.patch(args.orderId, {
+      clientApprovalStatus: args.approvalStatus,
+      ...(args.comment !== undefined
+        ? { clientComment: args.comment.trim() }
+        : {}),
+      clientCommentUpdatedAt: new Date().toLocaleString("es-US", {
+        month: "short",
+        day: "numeric",
+        year: "numeric",
+        hour: "2-digit",
+        minute: "2-digit",
+      }),
+    });
   },
 });
 

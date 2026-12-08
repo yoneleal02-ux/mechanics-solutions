@@ -89,6 +89,15 @@ export default defineSchema({
     laborCost: v.number(),
     totalCost: v.number(),
     invoicedId: v.optional(v.id("invoices")),
+    clientApprovalStatus: v.optional(
+      v.union(
+        v.literal("Pendiente"),
+        v.literal("Aprobada"),
+        v.literal("Con Observación")
+      )
+    ),
+    clientComment: v.optional(v.string()),
+    clientCommentUpdatedAt: v.optional(v.string()),
     technicalReport: v.optional(
       v.object({
         mechanicName: v.string(),
