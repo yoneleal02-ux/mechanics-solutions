@@ -1,19 +1,11 @@
-
 import type { Metadata } from "next";
-import { Inter } from "next/font/google";
 import { ClerkProvider } from "@clerk/nextjs";
+import ConvexClientProvider from "./ConvexClientProvider";
 import "./globals.css";
-import { ConvexClientProvider } from "./components/ConvexClientProvider";
-
-const inter = Inter({
-  subsets: ["latin"],
-  display: "swap",
-});
 
 export const metadata: Metadata = {
   title: "MechanicsSolutions | Workshop Management",
-  description:
-    "Sistema profesional de gestión de talleres mecánicos y flotas.",
+  description: "Sistema profesional de gestión de talleres mecánicos y flotas.",
 };
 
 export default function RootLayout({
@@ -23,11 +15,9 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="es">
-      <body className={`${inter.className} antialiased`}>
+      <body className="antialiased">
         <ClerkProvider>
-          <ConvexClientProvider>
-            {children}
-          </ConvexClientProvider>
+          <ConvexClientProvider>{children}</ConvexClientProvider>
         </ClerkProvider>
       </body>
     </html>

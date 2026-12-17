@@ -4,7 +4,9 @@ import { v } from "convex/values";
 const roleValidator = v.union(
   v.literal("admin"),
   v.literal("mechanic"),
-  v.literal("client")
+  v.literal("mobile_mechanic"),
+  v.literal("client"),
+  v.literal("retail_client")
 );
 
 const FLEET_SEED_LIST = [
@@ -101,29 +103,6 @@ export const syncCurrentUser = mutation({
     const cleanLogin = normalizeKey(rawUsername);
     const allUsers = await ctx.db.query("users").collect();
 
-    const matchedUser = allUsers.find((u) => {
-      const cleanCompany = normalizeKey(u.companyName);
-      const cleanName = normalizeKey(u.name);
-      const cleanEmailPrefix = normalizeKey((u.email ?? "").split("@")[0]);
-      const cleanEmailFull = (u.email ?? "").trim().toLowerCase();
-
-      return (
-        (cleanLogin && cleanCompany && cleanCompany === cleanLogin) ||
-        (cleanLogin && cleanCompany && cleanCompany.includes(cleanLogin)) ||
-        (cleanLogin && cleanName && cleanName === cleanLogin) ||
-        (cleanLogin && cleanEmailPrefix && cleanEmailPrefix === cleanLogin) ||
-        (email && cleanEmailFull === email)
-      );
-    });
-
-    if (matchedUser) {
-      await ctx.db.patch(matchedUser._id, {
-        clerkId: identity.subject,
-        ...(email ? { email } : {}),
-      });
-      return await ctx.db.get(matchedUser._id);
-    }
-
     const fleetMatch = FLEET_SEED_LIST.find(
       (f) =>
         normalizeKey(f.username) === cleanLogin ||
@@ -139,16 +118,16 @@ export const syncCurrentUser = mutation({
       email.includes("rolando") ||
       email.includes("yoneleal02");
 
-    const assignedRole: "admin" | "mechanic" | "client" = fleetMatch
+    const assignedRole: "admin" | "client" | "retail_client" = fleetMatch
       ? "client"
       : allUsers.length === 0 || (!hasAnyAdmin && isOwner)
       ? "admin"
-      : "client";
+      : "retail_client";
 
     const resolvedCompanyName =
       assignedRole === "admin"
         ? "Purple Mechanics LLC"
-        : fleetMatch?.companyName || rawUsername;
+        : fleetMatch?.companyName || undefined;
 
     const newUserId = await ctx.db.insert("users", {
       clerkId: identity.subject,
@@ -161,7 +140,7 @@ export const syncCurrentUser = mutation({
         fleetMatch?.email ||
         `${cleanLogin || "usuario"}@mechanicssolutions.local`,
       role: assignedRole,
-      companyName: resolvedCompanyName,
+      ...(resolvedCompanyName ? { companyName: resolvedCompanyName } : {}),
     });
 
     return await ctx.db.get(newUserId);
@@ -199,7 +178,9 @@ export const registerProvisionedUser = mutation({
       role: args.role,
       companyName:
         args.companyName?.trim() ||
-        (args.role === "client" ? args.name.trim() : "Purple Mechanics LLC"),
+        (args.role === "client" || args.role === "retail_client"
+          ? args.name.trim()
+          : "Purple Mechanics LLC"),
     });
   },
 });
@@ -387,7 +368,9 @@ export const createTeamMember = mutation({
       role: args.role,
       companyName:
         args.companyName?.trim() ||
-        (args.role === "client" ? args.name.trim() : "Purple Mechanics LLC"),
+        (args.role === "client" || args.role === "retail_client"
+          ? args.name.trim()
+          : "Purple Mechanics LLC"),
     });
   },
 });
@@ -545,11 +528,18 @@ export const getDashboardData = query({
       serviceRequests: enrichedRequests,
       inventory,
       invoices,
-      mechanics: users.filter((u) => u.role === "mechanic"),
-      adminsAndMechanics: users.filter(
-        (u) => u.role === "mechanic" || u.role === "admin"
+      mechanics: users.filter(
+        (u) => u.role === "mechanic" || u.role === "mobile_mechanic"
       ),
-      clients: users.filter((u) => u.role === "client"),
+      adminsAndMechanics: users.filter(
+        (u) =>
+          u.role === "mechanic" ||
+          u.role === "mobile_mechanic" ||
+          u.role === "admin"
+      ),
+      clients: users.filter(
+        (u) => u.role === "client" || u.role === "retail_client"
+      ),
     };
   },
 });
@@ -609,7 +599,9 @@ export const convertRequestToOrder = mutation({
       .unique();
 
     if (caller?.role !== "admin") {
-      throw new Error("Solo el administrador puede convertir solicitudes del portal");
+      throw new Error(
+        "Solo el administrador puede convertir solicitudes del portal"
+      );
     }
 
     const req = await ctx.db.get(args.requestId);
@@ -649,6 +641,8 @@ export const convertRequestToOrder = mutation({
       faultDescription: `${req.faultDescription} (Ubicación reportada: ${req.location})`,
       laborCost: 150,
       totalCost: 150,
+      archivedFromDashboard: false,
+      clientApprovalStatus: "Pendiente",
     });
 
     await ctx.db.patch(req._id, {
@@ -825,13 +819,15 @@ export const createWorkOrder = mutation({
     return await ctx.db.insert("workOrders", {
       orderCode,
       truckId: args.truckId,
-      clientId: truck.ownerId,
+      clientId: truck.ownerId!,
       assignedMechanics: args.assignedMechanicId ? [args.assignedMechanicId] : [],
       status: args.assignedMechanicId ? "En Diagnóstico" : "Solicitud Nueva",
       faultDescription: args.faultDescription,
       faultCode: args.faultCode,
       laborCost: 150,
       totalCost: 150,
+      archivedFromDashboard: false,
+      clientApprovalStatus: "Pendiente",
     });
   },
 });
@@ -855,6 +851,56 @@ export const updateWorkOrder = mutation({
     if (args.status) updates.status = args.status;
     if (args.mechanicId) updates.assignedMechanics = [args.mechanicId];
     await ctx.db.patch(args.orderId, updates);
+  },
+});
+
+export const archiveWorkOrderFromDashboard = mutation({
+  args: {
+    orderId: v.id("workOrders"),
+  },
+  handler: async (ctx, args) => {
+    const identity = await ctx.auth.getUserIdentity();
+    if (!identity) throw new Error("No autenticado");
+
+    const order = await ctx.db.get(args.orderId);
+    if (!order) throw new Error("Orden no encontrada");
+
+    await ctx.db.patch(args.orderId, {
+      archivedFromDashboard: true,
+    });
+  },
+});
+
+export const updateClientOrderDecision = mutation({
+  args: {
+    orderId: v.id("workOrders"),
+    approvalStatus: v.union(
+      v.literal("Pendiente"),
+      v.literal("Aprobada"),
+      v.literal("Con Observación")
+    ),
+    comment: v.optional(v.string()),
+  },
+  handler: async (ctx, args) => {
+    const identity = await ctx.auth.getUserIdentity();
+    if (!identity) throw new Error("No autenticado");
+
+    const order = await ctx.db.get(args.orderId);
+    if (!order) throw new Error("Orden no encontrada");
+
+    await ctx.db.patch(args.orderId, {
+      clientApprovalStatus: args.approvalStatus,
+      ...(args.comment !== undefined
+        ? { clientComment: args.comment.trim() }
+        : {}),
+      clientCommentUpdatedAt: new Date().toLocaleString("es-US", {
+        month: "short",
+        day: "numeric",
+        year: "numeric",
+        hour: "2-digit",
+        minute: "2-digit",
+      }),
+    });
   },
 });
 
@@ -1014,15 +1060,20 @@ export const updateInventoryPart = mutation({
       : null;
 
     const part = await ctx.db.get(args.inventoryId);
-    if (!part) throw new Error("Pieza no encontrada");
+    if (!part) throw new Error("Repuesto no encontrado");
 
-    await ctx.db.patch(args.inventoryId, {
-      ...(args.addQty ? { stockQty: part.stockQty + args.addQty } : {}),
-      ...(caller?.role === "admin" && args.unitPrice !== undefined
-        ? { unitPrice: args.unitPrice }
-        : {}),
-      ...(args.photoStorageId ? { photoStorageId: args.photoStorageId } : {}),
-    });
+    const updates: Record<string, unknown> = {};
+    if (args.addQty !== undefined) {
+      updates.stockQty = Math.max(0, part.stockQty + args.addQty);
+    }
+    if (args.unitPrice !== undefined && caller?.role === "admin") {
+      updates.unitPrice = args.unitPrice;
+    }
+    if (args.photoStorageId !== undefined) {
+      updates.photoStorageId = args.photoStorageId;
+    }
+
+    await ctx.db.patch(args.inventoryId, updates);
   },
 });
 
@@ -1033,22 +1084,39 @@ export const consumePart = mutation({
     quantity: v.number(),
   },
   handler: async (ctx, args) => {
+    const qty = Math.max(1, Math.floor(args.quantity));
     const part = await ctx.db.get(args.inventoryId);
+    if (!part) throw new Error("Repuesto no encontrado");
+    if (part.stockQty < qty) {
+      throw new Error("No hay suficiente stock disponible");
+    }
+
     const order = await ctx.db.get(args.workOrderId);
-    if (!part || !order) throw new Error("Repuesto u orden no válida");
-    if (part.stockQty < args.quantity) throw new Error("Stock insuficiente");
+    if (!order) throw new Error("Orden de trabajo no encontrada");
 
     await ctx.db.patch(args.inventoryId, {
-      stockQty: part.stockQty - args.quantity,
+      stockQty: part.stockQty - qty,
     });
+
     await ctx.db.insert("orderParts", {
-      workOrderId: args.workOrderId,
+      orderId: args.workOrderId,
       inventoryId: args.inventoryId,
-      quantityUsed: args.quantity,
-      priceAtMoment: part.unitPrice,
+      partName: part.partName,
+      sku: part.sku,
+      quantity: qty,
+      unitPrice: part.unitPrice,
+      usedAt: new Date().toLocaleString("es-US", {
+        month: "short",
+        day: "numeric",
+        year: "numeric",
+        hour: "2-digit",
+        minute: "2-digit",
+      }),
     });
+
+    const addedCost = part.unitPrice * qty;
     await ctx.db.patch(args.workOrderId, {
-      totalCost: order.totalCost + part.unitPrice * args.quantity,
+      totalCost: order.totalCost + addedCost,
     });
   },
 });
@@ -1069,53 +1137,35 @@ export const resetWorkshopData = mutation({
     }
 
     const orderParts = await ctx.db.query("orderParts").collect();
-    for (const item of orderParts) await ctx.db.delete(item._id);
+    for (const item of orderParts) {
+      await ctx.db.delete(item._id);
+    }
 
-    const invoices = await ctx.db.query("invoices").collect();
-    for (const inv of invoices) await ctx.db.delete(inv._id);
-
-    const workOrders = await ctx.db.query("workOrders").collect();
-    for (const order of workOrders) {
-      if (order.technicalReport?.evidenceStorageId) {
-        await ctx.storage.delete(order.technicalReport.evidenceStorageId);
-      }
-      if (order.technicalReport?.damagedPartStorageId) {
-        await ctx.storage.delete(order.technicalReport.damagedPartStorageId);
-      }
-      if (order.technicalReport?.newPartStorageId) {
-        await ctx.storage.delete(order.technicalReport.newPartStorageId);
-      }
+    const orders = await ctx.db.query("workOrders").collect();
+    for (const order of orders) {
       await ctx.db.delete(order._id);
     }
 
     const requests = await ctx.db.query("serviceRequests").collect();
-    for (const req of requests) await ctx.db.delete(req._id);
+    for (const req of requests) {
+      await ctx.db.delete(req._id);
+    }
+
+    const invoices = await ctx.db.query("invoices").collect();
+    for (const inv of invoices) {
+      await ctx.db.delete(inv._id);
+    }
 
     const trucks = await ctx.db.query("trucks").collect();
     for (const truck of trucks) {
-      if (truck.photoStorageId) await ctx.storage.delete(truck.photoStorageId);
       await ctx.db.delete(truck._id);
     }
 
     const inventory = await ctx.db.query("inventory").collect();
     for (const part of inventory) {
-      if (part.photoStorageId) await ctx.storage.delete(part.photoStorageId);
       await ctx.db.delete(part._id);
     }
 
-    const users = await ctx.db.query("users").collect();
-    for (const u of users) {
-      if (
-        u._id !== caller._id &&
-        (u.clerkId.startsWith("admin_") ||
-          u.clerkId.startsWith("mech_") ||
-          u.clerkId.startsWith("client_") ||
-          u.clerkId.startsWith("team_"))
-      ) {
-        await ctx.db.delete(u._id);
-      }
-    }
-
-    return "Taller reiniciado desde cero";
+    return "Taller reiniciado";
   },
 });

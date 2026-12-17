@@ -1,27 +1,25 @@
-
 "use client";
 
 import { ReactNode } from "react";
-import { ConvexReactClient } from "convex/react";
+import { ConvexProvider, ConvexReactClient } from "convex/react";
 import { ConvexProviderWithClerk } from "convex/react-clerk";
 import { useAuth } from "@clerk/nextjs";
 
 const convexUrl = process.env.NEXT_PUBLIC_CONVEX_URL;
+const convex = convexUrl ? new ConvexReactClient(convexUrl) : null;
 
-if (!convexUrl) {
-  throw new Error("Falta NEXT_PUBLIC_CONVEX_URL en .env.local");
-}
-
-const convex = new ConvexReactClient(convexUrl);
-
-export function ConvexClientProvider({
+export default function ConvexClientProvider({
   children,
 }: {
   children: ReactNode;
 }) {
+  if (!convex) {
+    return <>{children}</>;
+  }
+
   return (
     <ConvexProviderWithClerk client={convex} useAuth={useAuth}>
-      {children}
+      <ConvexProvider client={convex}>{children}</ConvexProvider>
     </ConvexProviderWithClerk>
   );
 }
