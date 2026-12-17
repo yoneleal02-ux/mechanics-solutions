@@ -775,9 +775,9 @@ function MechanicsSolutionsDashboard() {
   const [credPassword, setCredPassword] = useState("");
   const [credEmail, setCredEmail] = useState("");
   const [credCompany, setCredCompany] = useState("");
-  const [credRole, setCredRole] = useState<"admin" | "mechanic" | "client">(
-    "mechanic"
-  );
+  const [credRole, setCredRole] = useState<
+    "admin" | "mechanic" | "client" | "retail_client"
+  >("mechanic");
   const [creatingCredential, setCreatingCredential] = useState(false);
   const [adminStatusMsg, setAdminStatusMsg] = useState<string | null>(null);
 
@@ -880,9 +880,11 @@ function MechanicsSolutionsDashboard() {
         throw new Error(result.error || "No se pudo crear el acceso.");
       }
       setAdminStatusMsg(
-        `Acceso creado: usuario @${result.username} con rol ${String(
-          result.role
-        ).toUpperCase()}.`
+        `Acceso creado: usuario @${result.username} con rol ${
+          result.role === "retail_client"
+            ? "PÚBLICO"
+            : String(result.role).toUpperCase()
+        }.`
       );
       setCredName("");
       setCredUsername("");
@@ -3608,7 +3610,7 @@ function MechanicsSolutionsDashboard() {
                       </h3>
                       <p className="text-xs text-slate-500">
                         Crea usuarios con contraseña directa, precarga el equipo o
-                        asigna el rol de Administrador, Mecánico o Cliente.
+                        asigna el rol de Administrador, Mecánico, Cliente o Público.
                       </p>
                     </div>
 
@@ -3693,13 +3695,18 @@ function MechanicsSolutionsDashboard() {
                           value={credRole}
                           onChange={(e) =>
                             setCredRole(
-                              e.target.value as "admin" | "mechanic" | "client"
+                              e.target.value as
+                                | "admin"
+                                | "mechanic"
+                                | "client"
+                                | "retail_client"
                             )
                           }
                           className="flex-1 bg-white border border-slate-200 rounded-lg px-3 py-2.5 text-xs font-bold"
                         >
                           <option value="mechanic">Mecánico</option>
                           <option value="client">Cliente</option>
+                          <option value="retail_client">Público</option>
                           <option value="admin">Administrador</option>
                         </select>
                         <button
@@ -3740,15 +3747,21 @@ function MechanicsSolutionsDashboard() {
                                 className={`px-3 py-1 rounded-full text-xs font-bold uppercase ${
                                   u.role === "admin"
                                     ? "bg-purple-100 text-purple-700"
-                                    : u.role === "mechanic"
+                                    : u.role === "mechanic" ||
+                                      u.role === "mobile_mechanic"
                                     ? "bg-blue-100 text-blue-700"
+                                    : u.role === "retail_client"
+                                    ? "bg-emerald-100 text-emerald-700"
                                     : "bg-slate-100 text-slate-700"
                                 }`}
                               >
                                 {u.role === "admin"
                                   ? "Administrador"
-                                  : u.role === "mechanic"
+                                  : u.role === "mechanic" ||
+                                    u.role === "mobile_mechanic"
                                   ? "Mecánico"
+                                  : u.role === "retail_client"
+                                  ? "Público"
                                   : "Cliente"}
                               </span>
                             </td>
@@ -3759,17 +3772,23 @@ function MechanicsSolutionsDashboard() {
                                   const nextRole = e.target.value as
                                     | "admin"
                                     | "mechanic"
-                                    | "client";
+                                    | "client"
+                                    | "retail_client";
                                   await updateUserRole({
                                     userId: u._id,
                                     role: nextRole,
                                     companyName:
-                                      nextRole === "client"
+                                      nextRole === "client" ||
+                                      nextRole === "retail_client"
                                         ? u.companyName || u.name
                                         : "Purple Mechanics LLC",
                                   });
                                   setAdminStatusMsg(
-                                    `Rol de ${u.name} actualizado a ${nextRole.toUpperCase()}.`
+                                    `Rol de ${u.name} actualizado a ${
+                                      nextRole === "retail_client"
+                                        ? "PÚBLICO"
+                                        : nextRole.toUpperCase()
+                                    }.`
                                   );
                                 }}
                                 className="bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 text-xs font-bold"
@@ -3777,6 +3796,7 @@ function MechanicsSolutionsDashboard() {
                                 <option value="admin">Administrador</option>
                                 <option value="mechanic">Mecánico</option>
                                 <option value="client">Cliente</option>
+                                <option value="retail_client">Público</option>
                               </select>
                             </td>
                           </tr>
